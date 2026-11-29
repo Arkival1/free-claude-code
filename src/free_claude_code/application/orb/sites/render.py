@@ -103,7 +103,7 @@ nav.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 8
 nav.top .wrap{display:flex;align-items:center;gap:var(--gap);min-height:64px;flex-wrap:wrap}
 nav.top .brand{font-family:var(--font-h);font-weight:var(--hw);font-size:1.25em;text-decoration:none;color:var(--text);margin-right:auto}
 nav.top.v-centered .wrap{justify-content:center}nav.top.v-centered .brand{margin-right:0;width:100%;text-align:center;padding-top:12px}
-nav.top a.l{color:var(--text);text-decoration:none;opacity:.85}nav.top a.l:hover{opacity:1;color:var(--primary)}
+nav.top a.l{color:var(--text);text-decoration:none;opacity:.85;display:inline-flex;align-items:center;min-height:44px;padding:0 .25em}nav.top a.l:hover{opacity:1;color:var(--primary)}
 .hero{padding:calc(var(--pad)*1.3) 0}.hero .lead{font-size:1.2em;max-width:38em}
 .hero .actions{display:flex;gap:var(--gap);align-items:center;flex-wrap:wrap;margin-top:1.5em}
 .hero.v-split .wrap{display:grid;gap:calc(var(--gap)*2);grid-template-columns:1.1fr .9fr;align-items:center}
@@ -130,7 +130,7 @@ blockquote{margin:0;font-size:1.05em}blockquote footer{margin-top:.8em;color:var
 .cta.v-card .card{text-align:center;padding:calc(var(--gap)*2.2)}
 form.contact{display:grid;gap:.8em}form.contact input,form.contact textarea{font:inherit;padding:.8em 1em;border-radius:calc(var(--radius)*.6);border:1px solid color-mix(in srgb,var(--text) 20%,transparent);background:var(--bg);color:var(--text)}
 footer.site{padding:calc(var(--pad)*.6) 0;border-top:1px solid color-mix(in srgb,var(--text) 10%,transparent);color:var(--muted)}
-footer.site .wrap{display:flex;gap:var(--gap);flex-wrap:wrap;align-items:center}footer.site .wrap span{margin-right:auto}
+footer.site .wrap{display:flex;gap:var(--gap);flex-wrap:wrap;align-items:center}footer.site a{display:inline-flex;align-items:center;min-height:44px}footer.site .wrap span{margin-right:auto}
 @media(max-width:760px){.hero.v-split .wrap,.two{grid-template-columns:1fr}.gallery.v-mosaic{grid-template-columns:1fr 1fr}.gallery.v-mosaic .art:first-child{min-height:260px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 """

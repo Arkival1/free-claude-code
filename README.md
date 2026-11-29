@@ -515,7 +515,10 @@ This fork adds a voice orb for a local JARVIS running in LM Studio.
   (`site_animate`) or by you. GSAP 3.15.1 and ScrollTrigger are bundled (free under the GSAP standard
   licence), so previews and exports work offline; reduced-motion visitors see no animation. Previews run
   in a sandbox, so site code can never call FCC. There is deliberately no visual animation builder, which
-  GSAP's licence does not allow. The official GSAP skills (MIT) are in `.claude/skills/gsap-*` for Claude Code.
+  GSAP's licence does not allow.
+- **Claude Code design skills** in `.claude/skills/` (see `THIRD_PARTY_SKILLS.txt`): GSAP, Emil Kowalski's
+  animation and design-engineering skills, Impeccable, Taste Skill (without its large photo folders), the
+  official Obsidian skills and Vercel's Web Interface Guidelines, each with its licence.
 - Install and `fcc-update` use this fork (`Arkival1/free-claude-code`, branch `main`).
 
 ## Manage Your Installation
