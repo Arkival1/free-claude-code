@@ -175,3 +175,29 @@ def test_only_free_licence_designs_are_accepted(tmp_path):
         ][-1]
         == "footer"
     )
+
+
+def test_motion_code_bundles_gsap_and_cannot_break_out(tmp_path):
+    store = SiteStore(tmp_path)
+    store.create("Anim", "portfolio")
+    plain = store.render(store.get("anim"))
+    assert "<script" not in plain  # no animation code, no scripts at all
+    store.set_motion(
+        "anim",
+        "gsap.from('.hero h1', {y: 40});\n// </script><script>alert(1)</script> <!-- x",
+    )
+    page = store.render(store.get("anim"))
+    assert "GSAP 3.15.1" in page and "ScrollTrigger" in page
+    assert "prefers-reduced-motion: no-preference" in page
+    assert (
+        "</script><script>alert(1)" not in page
+        and "<\\/script>" in page
+        and "<\\!--" in page
+    )
+    assert (
+        page.count("</script>") == 3
+    )  # only 3 real script tags: gsap, ScrollTrigger, the code
+    with pytest.raises(SiteError, match="under"):
+        store.set_motion("anim", "x" * 20_001)
+    store.set_motion("anim", "")
+    assert "<script" not in store.render(store.get("anim"))

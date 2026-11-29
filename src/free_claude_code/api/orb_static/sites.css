@@ -44,3 +44,4 @@ dialog form { display: grid; gap: 12px; } dialog h2 { margin: 0; color: var(--go
 #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #102538; border: 1px solid var(--gold); padding: 9px 14px; border-radius: 10px; max-width: 80vw; }
 .lib-item { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
 @media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: auto 70vh; } aside { max-height: 45vh; } .bar { flex-wrap: wrap; height: auto; padding: 8px; } }
+textarea.code { font-family: "Cascadia Code", Consolas, monospace; font-size: 12.5px; min-height: 320px; white-space: pre; }

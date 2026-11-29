@@ -8,10 +8,14 @@ http(s), mailto:, tel: and #anchors, and the page needs nothing from the web
 import html
 import re
 from collections.abc import Callable
+from functools import cache
+from pathlib import Path
 from typing import Any
 
 from .library import FONTS, PALETTES
 
+VENDOR = Path(__file__).resolve().parent / "vendor"
+MAX_MOTION_CHARS = 20_000
 _SAFE_LINK = re.compile(r"^(https?://|mailto:|tel:|#)[^\s\"'<>]*$", re.IGNORECASE)
 
 
@@ -407,5 +411,35 @@ def render_site(
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f'<title>{title}</title><meta name="description" content="{description}">'
-        f"<style>{css}</style></head><body>{''.join(parts)}</body></html>"
+        f"<style>{css}</style></head><body>{''.join(parts)}{motion_scripts(spec)}</body></html>"
     )
+
+
+@cache
+def _gsap_files() -> str:
+    return "".join(
+        f"<script>{(VENDOR / name).read_text(encoding='utf-8')}</script>"
+        for name in ("gsap.min.js", "ScrollTrigger.min.js")
+    )
+
+
+def motion_scripts(spec: dict[str, Any]) -> str:
+    """GSAP animation code (written by JARVIS or the owner), bundled so it works offline.
+
+    The code only runs for visitors who have not asked for reduced motion, and an
+    error in it never breaks the page.
+    """
+    raw = spec.get("motion")
+    motion: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    code = str(motion.get("code") or "").strip()[:MAX_MOTION_CHARS]
+    if not code:
+        return ""
+    safe = code.replace("</", "<\\/").replace("<!--", "<\\!--")
+    runner = (
+        "<script>(function(){if(!window.gsap)return;"
+        "gsap.registerPlugin(ScrollTrigger);"
+        "gsap.matchMedia().add('(prefers-reduced-motion: no-preference)',function(){"
+        f"try{{\n{safe}\n}}catch(e){{console.error('Site animation error:',e);}}"
+        "});})();</script>"
+    )
+    return _gsap_files() + runner

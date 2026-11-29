@@ -30,9 +30,7 @@
     if (!spec) return;
     try {
       const { html } = await api("/orb/api/sites/render", "POST", { spec });
-      const frame = $("preview"), y = frame.contentWindow ? frame.contentWindow.scrollY : 0;
-      frame.srcdoc = html;
-      frame.onload = () => { try { frame.contentWindow.scrollTo(0, y); } catch { /* fine */ } };
+      $("preview").srcdoc = html;          // sandboxed: the site's animation code can't reach FCC
     } catch (err) { toast(err.message); }
   }
   async function save() {
@@ -153,7 +151,11 @@
       : [el("p", { class: "hint", text: "Nothing added yet. Ask JARVIS: \"find a free-licence colour palette for a bakery and add it to my site library\"." })]));
   }
 
-  function drawAll() { drawLook(); drawSections(); drawLibrary(); }
+  function drawMotion() { $("motionCode").value = (spec.motion && spec.motion.code) || ""; }
+  $("motionCode").oninput = (e) => { spec.motion = { code: e.target.value }; changed(); };
+  $("replay").onclick = () => refreshPreview();
+
+  function drawAll() { drawLook(); drawSections(); drawMotion(); drawLibrary(); }
 
   // ---------- sites ----------
   async function loadSites(select) {
@@ -195,7 +197,7 @@
   for (const b of document.querySelectorAll(".tabs button")) {
     b.onclick = () => {
       document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
-      for (const name of ["look", "sections", "library"]) $(`tab-${name}`).hidden = name !== b.dataset.tab;
+      for (const name of ["look", "sections", "motion", "library"]) $(`tab-${name}`).hidden = name !== b.dataset.tab;
     };
   }
 

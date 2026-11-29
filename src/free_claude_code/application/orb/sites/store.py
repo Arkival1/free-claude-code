@@ -18,7 +18,7 @@ from .library import (
     library_summary,
 )
 from .palette import HARMONIES, original_palette, palette_name
-from .render import render_site
+from .render import MAX_MOTION_CHARS, render_site
 
 # Licences that let anyone reuse a design without asking: no copyrighted designs.
 FREE_LICENCES = {
@@ -35,6 +35,11 @@ MAX_SECTIONS, MAX_ROWS, MAX_TEXT = 40, 80, 4000
 _SLUG = re.compile(r"[^a-z0-9]+")
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 _FONT_STACK = re.compile(r"^[A-Za-z0-9 ,'\-]{3,200}$")
+
+
+def _motion_code(value: Any) -> str:
+    code = value.get("code") if isinstance(value, dict) else ""
+    return str(code or "")[:MAX_MOTION_CHARS]
 
 
 class SiteError(ValueError):
@@ -343,6 +348,20 @@ class SiteStore:
         )
         return self.save(slug, spec)["theme"]
 
+    def set_motion(self, slug: str, code: str) -> dict[str, Any]:
+        """Store GSAP animation code for a site (written by JARVIS or the owner)."""
+        if len(code or "") > MAX_MOTION_CHARS:
+            raise SiteError(
+                f"Animation code must be under {MAX_MOTION_CHARS} characters."
+            )
+        spec = self.get(slug)
+        spec["motion"] = {"code": code or ""}
+        saved = self.save(slug, spec)
+        return {
+            "site": saved["slug"],
+            "motion_characters": len(saved["motion"]["code"]),
+        }
+
     def apply_palette(
         self, slug: str, base: str, harmony: str = "complementary", mode: str = "light"
     ) -> dict[str, Any]:
@@ -428,6 +447,7 @@ class SiteStore:
             "description": _text(spec.get("description"))[:300],
             "theme": self._theme(spec.get("theme")),
             "sections": sections,
+            "motion": {"code": _motion_code(spec.get("motion"))},
         }
 
 

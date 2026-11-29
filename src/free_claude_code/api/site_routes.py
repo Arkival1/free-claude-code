@@ -15,9 +15,12 @@ from .admin_security import require_loopback_admin
 from .orb_routes import ORB_STATIC_DIR, orb_studio
 
 router = APIRouter()
+# Previews may run the site's GSAP animation code, so they get an opaque origin
+# (CSP sandbox): a script on a site can never call FCC's own API.
 _PREVIEW_CSP = (
-    "default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; "
-    "form-action mailto:; base-uri 'none'; frame-ancestors 'self'"
+    "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; "
+    "script-src 'unsafe-inline'; img-src https: http: data:; form-action mailto:; "
+    "base-uri 'none'; frame-ancestors 'self'"
 )
 
 
@@ -50,6 +53,10 @@ class ThemeBody(BaseModel):
     scale: float | None = None
     shadow: float | None = None
     width: float | None = None
+
+
+class MotionBody(BaseModel):
+    code: str = Field(default="", max_length=20_000)
 
 
 class PaletteBody(BaseModel):
@@ -170,6 +177,15 @@ def theme(slug: str, body: ThemeBody, request: Request) -> dict[str, Any]:
     require_loopback_admin(request)
     out = _run(store(request).set_theme, slug, **body.model_dump(exclude_none=True))
     _note(request, f"Site {slug}: new look")
+    return out
+
+
+@router.post("/orb/api/sites/{slug}/motion")
+def motion(slug: str, body: MotionBody, request: Request) -> dict[str, Any]:
+    """Store the site's GSAP animation code (AI-written or hand-written code, no visual builder)."""
+    require_loopback_admin(request)
+    out = _run(store(request).set_motion, slug, body.code)
+    _note(request, f"Site {slug}: animation code updated")
     return out
 
 

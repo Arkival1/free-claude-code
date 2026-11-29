@@ -22,7 +22,7 @@
   </header>
   <main>
     <aside>
-      <nav class="tabs"><button data-tab="look" class="on" type="button">Look</button><button data-tab="sections" type="button">Sections</button><button data-tab="library" type="button">Library</button></nav>
+      <nav class="tabs"><button data-tab="look" class="on" type="button">Look</button><button data-tab="sections" type="button">Sections</button><button data-tab="motion" type="button">Motion</button><button data-tab="library" type="button">Library</button></nav>
       <section id="tab-look" class="tab">
         <label>Colour palette <select id="palette"></select></label>
         <div id="swatches" class="swatches"></div>
@@ -46,12 +46,17 @@
         <ol id="sectionList" class="sections"></ol>
         <div class="row"><select id="addKind" aria-label="Section to add"></select><button id="addSection" type="button">Add section</button></div>
       </section>
+      <section id="tab-motion" class="tab" hidden>
+        <p class="hint">Animations are GSAP code, written by JARVIS (ask him: "animate my site") or by you. Visitors who prefer reduced motion see none. GSAP is free under its standard licence.</p>
+        <textarea id="motionCode" class="code" rows="18" spellcheck="false" placeholder="// e.g. gsap.from('.hero h1', {y: 40, autoAlpha: 0, duration: 0.8});"></textarea>
+        <button id="replay" type="button">Replay animation</button>
+      </section>
       <section id="tab-library" class="tab" hidden>
         <p class="hint">Your own library: palettes, fonts and layouts JARVIS found online with a free licence (CC0, MIT, OFL...). Copyrighted designs are refused.</p>
         <div id="libraryList"></div>
       </section>
     </aside>
-    <div class="stage"><iframe id="preview" title="Website preview" sandbox="allow-same-origin"></iframe></div>
+    <div class="stage"><iframe id="preview" title="Website preview" sandbox="allow-scripts"></iframe></div>
   </main>
   <dialog id="newDialog">
     <form method="dialog" id="newForm">
