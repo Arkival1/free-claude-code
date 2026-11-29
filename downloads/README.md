@@ -6,3 +6,10 @@
   double-click `UPDATE_ORB.bat`. Does not touch your JARVIS folder.
 
 This folder is a download drop, not part of FCC.
+
+## JARVIS 3D website
+
+- [JARVIS_3D_Site.zip](JARVIS_3D_Site.zip): a 3D, animated, interactive page about JARVIS (three.js + GSAP,
+  everything inside the zip, no internet needed). Extract, open a terminal in the `JARVIS_3D_Site` folder,
+  run `py -m http.server 8000`, then open http://127.0.0.1:8000. The folder `JARVIS_3D_Site/` has the
+  same files, for JARVIS to read and learn from.

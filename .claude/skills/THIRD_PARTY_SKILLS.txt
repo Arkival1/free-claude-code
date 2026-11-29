@@ -1,0 +1,33 @@
+Third-party Claude Code skills in this folder (copied unchanged, each with its licence file):
+- gsap-*                      https://github.com/greensock/gsap-skills        MIT (GreenSock)
+- emil skills (animate, choreograph, emil-design-eng, review-animations, ... )
+                              https://github.com/emilkowalski/skills          MIT (Emil Kowalski)
+- impeccable                  https://github.com/pbakaus/impeccable           Apache-2.0 (Paul Bakaus)
+- taste-skill                 https://github.com/Leonxlnx/taste-skill         MIT (Leonxlnx); large photo/asset folders omitted (see ASSETS_OMITTED.txt)
+- obsidian-*, json-canvas, defuddle, knap
+                              https://github.com/obsidianmd/obsidian-skills   MIT (Steph Ango)
+- web-design-guidelines       https://github.com/vercel-labs/agent-skills     MIT per README (Vercel)
+- find-skills                 https://github.com/vercel-labs/skills           MIT (Vercel)
+- superpowers skills (brainstorming, writing-plans, executing-plans, systematic-debugging,
+  test-driven-development, verification-before-completion, ... 14 skills; hooks NOT installed)
+                              https://github.com/obra/superpowers             MIT (Jesse Vincent)
+- task-observer               https://github.com/rebelytics/one-skill-to-rule-them-all
+                                                                              CC BY 4.0 (rebelytics); no hook or CLAUDE.md block added
+- brandkit, image-to-code, imagegen-frontend-web, imagegen-frontend-mobile
+                              https://github.com/Leonxlnx/imagegen-skills     MIT (Leonxlnx); image generation needs an image model
+- playwright-cli              https://github.com/microsoft/playwright-cli     Apache-2.0 (Microsoft); the CLI itself: npm install -g @playwright/cli
+- ponytail, ponytail-review, -audit, -debt, -gain, -help
+                              https://github.com/DietrichGebert/ponytail      MIT (DietrichGebert); skills only, hooks/band NOT installed
+Scanned with NVIDIA SkillSpector (static rules, --no-llm) before committing; see the commit message for the result.
+Not included on purpose: awesome-design-md (copies of real companies' brand designs), claude-mem (hooks plus a
+background worker that sends tool activity to an observer model, cloud by default; this setup already has
+Claude Code memory), freellmapi and OmniRoute (proxies that send prompts to many third-party cloud providers),
+Agent-Reach (copies your browser logins to scrape X/Reddit/Instagram/LinkedIn), klap.app (paid cloud service).
+Not included: Figma MCP (needs a Figma account and Figma's cloud). Playwright MCP is not added as a
+project MCP server; JARVIS checks sites with its own Playwright (site_check).
+
+threejs-fundamentals, threejs-animation, threejs-geometry, threejs-materials, threejs-shaders,
+threejs-interaction, threejs-performance, threejs-postprocessing
+  Source: https://github.com/cloudai-x/threejs-skills (commit 0e181866f095b5f06d005133876e926515390d95)
+  Licence: MIT (THREEJS_SKILLS_LICENSE.txt). Scanned with SkillSpector: no security issues
+  (two CAUTION ratings were parser limits on code samples and import paths).

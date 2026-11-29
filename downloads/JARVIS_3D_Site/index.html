@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#07070a">
+  <title>JARVIS: a local assistant</title>
+  <meta name="description" content="JARVIS runs on your own PC: it listens, speaks, remembers, turns videos into notes and builds websites, without the cloud.">
+  <link rel="stylesheet" href="style.css">
+  <script src="vendor/gsap.min.js" defer></script>
+  <script src="vendor/ScrollTrigger.min.js" defer></script>
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+  <a class="skip" href="#voice">Skip to content</a>
+  <canvas id="scene" aria-hidden="true"></canvas>
+  <div class="fallback-orb" aria-hidden="true"></div>
+
+  <header class="top">
+    <a class="brand" href="#top" aria-label="JARVIS, back to top"><span class="dot"></span>JARVIS</a>
+    <span class="hint" id="hint">Drag to spin · click to pulse</span>
+  </header>
+
+  <nav class="rail" aria-label="Sections">
+    <a href="#top" data-for="top"><span>Start</span></a>
+    <a href="#voice" data-for="voice"><span>Voice</span></a>
+    <a href="#memory" data-for="memory"><span>Memory</span></a>
+    <a href="#notes" data-for="notes"><span>Video notes</span></a>
+    <a href="#sites" data-for="sites"><span>Websites</span></a>
+    <a href="#local" data-for="local"><span>Local</span></a>
+    <a href="#ask" data-for="ask"><span>Ask</span></a>
+  </nav>
+
+  <main>
+    <section id="top" class="hero" data-stage="0">
+      <p class="eyebrow reveal">Your assistant, on your PC</p>
+      <h1 class="title" aria-label="JARVIS">JARVIS</h1>
+      <p class="lead reveal">It listens, talks back, remembers what you told it, turns videos into notes and builds websites. All of it runs on your own machine.</p>
+      <div class="actions reveal">
+        <a class="btn primary" href="#ask">Talk to the demo</a>
+        <a class="btn ghost" href="#voice">See what it does</a>
+      </div>
+      <p class="scroll-cue" aria-hidden="true"><span></span>Scroll</p>
+    </section>
+
+    <section id="voice" data-stage="0.35">
+      <div class="panel">
+        <p class="num reveal">01</p>
+        <h2 class="reveal">Talk to it like a person.</h2>
+        <p class="reveal">Press the mic and speak. Whisper turns your words into text on your PC, the model in LM Studio thinks, and Kokoro answers out loud in a calm voice.</p>
+        <ul class="facts reveal">
+          <li><b>Whisper</b> for hearing</li>
+          <li><b>Kokoro</b> for speaking</li>
+          <li><b>LM Studio</b> for thinking</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="memory" data-stage="1">
+      <div class="panel">
+        <p class="num reveal">02</p>
+        <h2 class="reveal">It remembers, in your notes.</h2>
+        <p class="reveal">Everything JARVIS learns goes into your Obsidian vault as plain notes you can read and edit. When a chat gets long, it saves where it was and picks up from there next time.</p>
+        <ul class="facts reveal">
+          <li><b>Offload</b> long chats to the vault</li>
+          <li><b>Recall</b> by meaning, not exact words</li>
+          <li><b>Resume</b> where you left off</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="notes" data-stage="2">
+      <div class="panel">
+        <p class="num reveal">03</p>
+        <h2 class="reveal">Hand it a video. Get notes back.</h2>
+        <p class="reveal">Paste a link. JARVIS downloads the audio, transcribes it and writes tidy notes into Obsidian, with a progress bar so you always know what it is doing.</p>
+        <ol class="steps reveal">
+          <li>Download</li><li>Transcribe</li><li>Write notes</li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="sites" data-stage="3">
+      <div class="panel">
+        <p class="num reveal">04</p>
+        <h2 class="reveal">Ask for a website. Watch it build.</h2>
+        <p class="reveal">Site Studio gives JARVIS colour palettes, fonts, button styles and section layouts to work with. It adds motion, then opens the page in a browser at phone, tablet and desktop sizes to check its own work.</p>
+        <ul class="facts reveal">
+          <li><b>10</b> palettes, plus original ones</li>
+          <li><b>13</b> kinds of section</li>
+          <li><b>3</b> screen sizes checked</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="local" data-stage="4">
+      <div class="panel">
+        <p class="num reveal">05</p>
+        <h2 class="reveal">It stays on your PC.</h2>
+        <p class="reveal">With Local only switched on, every model JARVIS uses runs on your machine. Your voice, your notes and your files are not sent anywhere.</p>
+        <dl class="stats reveal">
+          <div><dt>Models</dt><dd>On your PC</dd></div>
+          <div><dt>Notes</dt><dd>In your vault</dd></div>
+          <div><dt>Account needed</dt><dd>None</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="ask" data-stage="4">
+      <div class="panel ask">
+        <p class="num reveal">06</p>
+        <h2 class="reveal">Try asking.</h2>
+        <p class="demo-note reveal">This page is a demo with a few set answers. The real JARVIS answers with your own model.</p>
+        <div class="chips reveal" role="group" aria-label="Example questions">
+          <button type="button" data-q="Can you hear me?">Can you hear me?</button>
+          <button type="button" data-q="What do you remember?">What do you remember?</button>
+          <button type="button" data-q="Make notes from a video">Notes from a video</button>
+          <button type="button" data-q="Build me a website">Build me a website</button>
+        </div>
+        <form id="askForm" class="reveal" autocomplete="off">
+          <label for="askInput" class="sr">Your question</label>
+          <input id="askInput" name="q" maxlength="200" placeholder="Ask about voice, memory, videos or websites">
+          <button class="btn primary" type="submit">Ask</button>
+        </form>
+        <label class="speak reveal"><input type="checkbox" id="speak"> Read answers aloud (your browser's voice)</label>
+        <div id="answer" class="answer" aria-live="polite"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>JARVIS runs on LM Studio, Whisper, Kokoro and Obsidian. 3D made with three.js, motion with GSAP.</p>
+    <a href="#top">Back to top</a>
+  </footer>
+</body>
+</html>
