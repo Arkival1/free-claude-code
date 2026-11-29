@@ -103,6 +103,8 @@ dev = [
 [tool.ruff]
 target-version = "py314"
 line-length = 88
+# Third-party Claude Code skills are kept unchanged.
+extend-exclude = [".claude"]
 
 [tool.ruff.lint]
 select = [
@@ -153,6 +155,9 @@ markers = [
     "smoke_target(name): route a smoke test behind FCC_SMOKE_TARGETS",
     "xdist_group(name): group smoke provider items under pytest-xdist --dist=loadgroup",
 ]
+
+[tool.ty.src]
+exclude = [".claude"]
 
 [tool.ty.environment]
 python-version = "3.14"
