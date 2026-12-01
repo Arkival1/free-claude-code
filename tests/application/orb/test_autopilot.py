@@ -305,6 +305,7 @@ def test_a_failing_workflow_is_skipped_for_a_while_not_forever(tmp_path):
     assert pilot.state == "waiting" and "model crashed" in pilot.why
     pilot.update_settings({"study": False})
     pilot.step()
+    assert "hit errors; trying again in 30 min" in pilot.why
     assert pilot.state == "idle"  # skipped, not stuck
 
 

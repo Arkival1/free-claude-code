@@ -372,9 +372,22 @@ class Autopilot:
         owner = [r for r in running if r["run_id"] not in self.study_runs]
         if owner:
             return owner[0]["run_id"], "owner"
+        waiting = [
+            r
+            for r in status.get("running", [])
+            if r.get("status") == "active"
+            and self._skip_until.get(r.get("run_id", ""), 0) > now
+        ]
+        retry = ""
+        if waiting:
+            minutes = max(1, round((self._skip_until[waiting[0]["run_id"]] - now) / 60))
+            retry = (
+                f'"{waiting[0].get("title", "A workflow")}" hit errors; '
+                f"trying again in {minutes} min. "
+            )
         allowed, why = self.study_allowed()
         if not allowed:
-            self.why = why
+            self.why = retry + why
             return None
         study = [r for r in running if r["run_id"] in self.study_runs]
         if study:
