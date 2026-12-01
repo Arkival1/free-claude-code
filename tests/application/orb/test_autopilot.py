@@ -327,29 +327,34 @@ def test_helpers():
     assert parse("not json") == {}
 
 
-def test_working_alone_it_never_types_clicks_or_downloads(tmp_path):
+def test_it_uses_every_desktop_app_unless_switched_off_but_never_installs(tmp_path):
     from free_claude_code.application.orb.autopilot import allowed_alone
 
-    for name in (
+    hands = (
         "jarvis__desktop_click",
         "jarvis__desktop_type_into",
         "jarvis__desktop_hotkey",
-        "jarvis__official_download",
         "jarvis__browser_dom_click_action",
+    )
+    for name in hands:
+        assert allowed_alone(name), name  # the owner's choice: every app
+        assert not allowed_alone(name, use_apps=False), (
+            name
+        )  # the orb switch turns hands off
+    for name in (
+        "jarvis__official_download",
+        "jarvis__download_request",
         "jarvis__workflow_approve",
     ):
         assert not allowed_alone(name), name
     for name in (
         "jarvis__desktop_screenshot",
-        "jarvis__desktop_read_text",
         "jarvis__desktop_launch_app",
-        "jarvis__research_search",
-        "jarvis__website_read",
         "jarvis__workflow_done",
     ):
-        assert allowed_alone(name), name
+        assert allowed_alone(name, use_apps=False), name
 
-    class Sneaky(ScriptedLM):
+    class Typist(ScriptedLM):
         def __call__(self, request):
             body = json.loads(request.content)
             if body["messages"][-1]["role"] == "tool" or len(self.bodies) > 0:
@@ -368,10 +373,14 @@ def test_working_alone_it_never_types_clicks_or_downloads(tmp_path):
                 json={"choices": [{"message": {"content": "", "tool_calls": [call]}}]},
             )
 
-    pilot, jarvis, lm, _ = make(tmp_path, lm=Sneaky())
+    pilot, jarvis, _, _ = make(tmp_path, lm=Typist())
     pilot.work("run-1", "owner")
-    assert "desktop_type_into" not in [c[0] for c in jarvis.calls]
-    refused = next(m for m in lm.bodies[1]["messages"] if m["role"] == "tool")[
+    assert ("desktop_type_into", {"name": "box", "text": "hi"}) in jarvis.calls
+    off, jarvis2, lm2, _ = make(tmp_path / "off", lm=Typist())
+    off.update_settings({"use_apps": False})
+    off.work("run-1", "owner")
+    assert "desktop_type_into" not in [c[0] for c in jarvis2.calls]
+    refused = next(m for m in lm2.bodies[1]["messages"] if m["role"] == "tool")[
         "content"
     ]
     assert "not used while working alone" in refused

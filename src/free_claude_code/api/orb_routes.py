@@ -171,6 +171,7 @@ class OrbAutopilotPayload(BaseModel):
     study_hours: str | None = Field(default=None, max_length=20)
     keep_going_while_used: bool | None = None
     plugged_in_only: bool | None = None
+    use_apps: bool | None = None
 
 
 class OrbPausePayload(BaseModel):
