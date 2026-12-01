@@ -74,6 +74,7 @@ class OrbStudio:
         advisor_sender: Callable[[], Sender] | None = None,
         voice: JarvisVoice | None = None,
         ears: LocalEars | None = None,
+        helpers: Any = None,
     ) -> None:
         self._base_url_provider = base_url_provider
         self._toolbox_factory = toolbox_factory
@@ -87,6 +88,7 @@ class OrbStudio:
         self.activity = ActivityBoard()
         self.voice = voice
         self.ears = ears
+        self.helpers = helpers  # AiHelpers: other AIs JARVIS may ask (advice only)
         # Local only (default): nothing the orb does leaves this PC.
         self.local_only = True
         self.state = "idle"
@@ -140,18 +142,40 @@ class OrbStudio:
             and not is_local_model(self.advisor_model)
         ):
             self.set_advisor(None)
+        with self._lock:
+            self._wire_advisor()
 
     def prepare(self) -> None:
-        """Download the offline voice and ears now (used by fcc-orb --prepare)."""
-        for part in (self.voice, self.ears):
+        """Download the offline voice, ears and speaker model now (fcc-orb --prepare)."""
+        speakers = getattr(self.ears, "speakers", None)
+        for part in (self.voice, self.ears, speakers):
             if part is not None:
                 part.start_download()
-        for part in (self.voice, self.ears):
+        for part in (self.voice, self.ears, speakers):
             if part is not None:
                 part.wait()
 
-    def advise(self, question: str) -> str:
-        """Ask the advisor. It only ever sees the question and the tool catalogue."""
+    def has_helpers(self) -> bool:
+        return bool(self.helpers is not None and self.helpers.usable(self.local_only))
+
+    def advise(self, question: str, helper: str = "", compare: bool = False) -> str:
+        """Ask the AI helpers (or the advisor). They only see the question and the tool list."""
+        if self.has_helpers():
+            catalog = ToolCatalog(self.brain().toolbox.tools())
+            got = self.helpers.ask(
+                question,
+                catalog,
+                local_only=self.local_only,
+                helper=helper,
+                compare=compare,
+            )
+            self.activity.note(
+                "Asked " + ", ".join(a["helper"] for a in got["answers"]), "helpers"
+            )
+            parts = [f"{a['advice']}\n(from {a['helper']})" for a in got["answers"]]
+            if got["failed"]:
+                parts.append("Not available: " + "; ".join(got["failed"]))
+            return "\n\n".join(parts)
         if self.advisor_model is None or self._advisor_sender is None:
             return "ERROR: the advisor is off. The owner can turn it on in the orb settings."
         catalog = ToolCatalog(self.brain().toolbox.tools())
@@ -160,7 +184,9 @@ class OrbStudio:
 
     def _wire_advisor(self) -> None:
         if self._brain is not None:
-            self._brain.advise_fn = self.advise if self.advisor_model else None
+            self._brain.advise_fn = (
+                self.advise if (self.advisor_model or self.has_helpers()) else None
+            )
 
     def set_model(self, model: str | None) -> None:
         self.brain().model = model or None

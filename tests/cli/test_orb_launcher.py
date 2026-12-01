@@ -93,10 +93,13 @@ def test_prepare_downloads_voice_and_ears_and_logs(tmp_path, monkeypatch):
             return True
 
         def ready(self):
-            return self.root.name == "orb_ears"
+            return self.root.name in {"orb_ears", "orb_speakers"}
 
     monkeypatch.setattr(orb, "JarvisVoice", Part)
     monkeypatch.setattr(orb, "LocalEars", Part)
+    monkeypatch.setattr(orb, "SpeakerSplitter", Part)
     assert orb.prepare(tmp_path) is True
-    assert sorted(started) == ["orb_ears", "orb_voice"]
-    assert (tmp_path / "orb_prepare.log").read_text() == "Voice: ready\nEars: ready\n"
+    assert sorted(started) == ["orb_ears", "orb_speakers", "orb_voice"]
+    assert (tmp_path / "orb_prepare.log").read_text() == (
+        "Voice: ready\nEars: ready\nSpeakers: ready\n"
+    )

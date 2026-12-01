@@ -103,8 +103,10 @@ def test_decode_audio_reads_real_wav_and_rejects_junk():
 
 def test_transcribe_file_gives_timestamped_lines(tmp_path):
     class Segmenter:
-        def transcribe(self, samples, *, language, beam_size, vad_filter):
-            assert beam_size == 5
+        def transcribe(
+            self, samples, *, language, beam_size, vad_filter, word_timestamps
+        ):
+            assert beam_size == 5 and word_timestamps is False  # no speaker model here
             return iter(
                 [
                     SimpleNamespace(start=3.2, text=" Welcome back. "),

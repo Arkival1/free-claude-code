@@ -61,12 +61,14 @@ class LocalEars:
         downloader: Callable[[str, str], str] = _default_download,
         model_factory: Callable[[str], Any] = _default_model,
         decoder: Callable[[bytes], Any] = decode_audio,
+        speakers: Any = None,
     ) -> None:
         self.root = root
         self.size = size
         self._downloader = downloader
         self._factory = model_factory
         self._decode = decoder
+        self.speakers = speakers  # SpeakerSplitter: tells voices apart in recordings
         self._model: Any = None
         self._lock = threading.Lock()
         self._listen_lock = threading.Lock()
@@ -150,9 +152,18 @@ class LocalEars:
         return " ".join(text.split())
 
     def transcribe_file(
-        self, audio: bytes, progress: Callable[[float], None] | None = None
+        self,
+        audio: bytes,
+        progress: Callable[[float], None] | None = None,
+        *,
+        label_speakers: bool = True,
+        speakers: int | None = None,
     ) -> dict[str, Any]:
-        """A whole recording (e.g. a video's audio) to timestamped lines, on this PC."""
+        """A whole recording (e.g. a video's audio) to timestamped lines, on this PC.
+
+        When the speaker model is downloaded, every line says who is talking
+        ("Speaker 1", "Speaker 2", ...); ``speakers`` fixes how many people talk.
+        """
         if not audio:
             raise EarsError("The audio file is empty.")
         if len(audio) > MAX_FILE_BYTES:
@@ -161,28 +172,59 @@ class LocalEars:
         samples = self._decode(audio)
         if len(samples) < 1600:
             raise EarsError("The audio file has no sound.")
+        splitter = self.speakers
+        by_voice = bool(label_speakers and splitter is not None and splitter.ready())
         try:
             with self._listen_lock:
-                segments, _info = model.transcribe(
-                    samples, language="en", beam_size=5, vad_filter=True
+                found, _info = model.transcribe(
+                    samples,
+                    language="en",
+                    beam_size=5,
+                    vad_filter=True,
+                    word_timestamps=by_voice,
                 )
-                lines = []
+                segments = []
                 length = len(samples) / 16_000 or 1.0
-                for segment in segments:
+                for segment in found:
                     if progress is not None:
                         reached = getattr(segment, "end", None) or segment.start
-                        progress(min(99.0, float(reached) * 100.0 / length))
-                    text = " ".join(segment.text.split())
-                    if text:
-                        lines.append(f"[{_clock(segment.start)}] {text}")
+                        heard = float(reached) * 100.0 / length
+                        # telling speakers apart takes the last tenth
+                        progress(min(99.0, heard * 0.9 if by_voice else heard))
+                    segments.append(segment)
         except Exception as exc:
             raise EarsError(f"Could not transcribe that audio: {exc}") from exc
-        return {
-            "lines": lines,
-            "text": "\n".join(lines),
+        result: dict[str, Any] = {
             "seconds": round(len(samples) / 16_000, 1),
             "model": f"Whisper {self.size} (FCC, on this PC)",
+            "speaker_labels": False,
         }
+        lines: list[str] = []
+        if by_voice and splitter is not None:
+            from .speakers import speaker_lines, split_pieces
+
+            try:
+                pieces = split_pieces(segments)
+                labels = splitter.label(samples, pieces, speakers=speakers)
+                lines, stats = speaker_lines(pieces, labels, _clock)
+                result.update(speaker_labels=True, speakers=stats)
+            except Exception as exc:  # labels are a bonus: never lose the transcript
+                result["speaker_note"] = f"Speakers could not be told apart: {exc}"
+                lines = []
+        if not lines:
+            for segment in segments:
+                text = " ".join(segment.text.split())
+                if text:
+                    lines.append(f"[{_clock(segment.start)}] {text}")
+            if splitter is not None and not splitter.ready() and label_speakers:
+                result.setdefault(
+                    "speaker_note",
+                    "The speaker model is not downloaded yet (fcc-orb --prepare), so lines have no speaker names.",
+                )
+        if progress is not None and by_voice:
+            progress(99.0)
+        result.update(lines=lines, text="\n".join(lines))
+        return result
 
     def _ready_model(self) -> Any:
         if not self.ready():

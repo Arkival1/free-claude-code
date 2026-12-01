@@ -1,6 +1,8 @@
 """JARVIS Orb: a local-only voice page backed by LM Studio and its MCP tools."""
 
 import asyncio
+import hmac
+import secrets
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -9,12 +11,16 @@ from pydantic import BaseModel, Field
 
 from free_claude_code.application.orb import OrbStudio
 from free_claude_code.application.orb.advisor import fcc_messages_sender
+from free_claude_code.application.orb.apis import ApiError, ApiLibrary
+from free_claude_code.application.orb.autopilot import Autopilot
 from free_claude_code.application.orb.ears import (
     MAX_AUDIO_BYTES,
     MAX_FILE_BYTES,
     EarsError,
     LocalEars,
 )
+from free_claude_code.application.orb.helpers import AiHelpers, HelperError
+from free_claude_code.application.orb.speakers import SpeakerSplitter
 from free_claude_code.application.orb.voice import JarvisVoice, VoiceError
 from free_claude_code.application.orb.youtube import YouTubeAudio, YouTubeError
 from free_claude_code.config.paths import config_dir_path
@@ -29,6 +35,28 @@ router = APIRouter()
 ORB_STATIC_DIR = Path(__file__).resolve().parent / "orb_static"
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "app-icon.svg"
 _VERSION_PLACEHOLDER = "__FCC_VERSION__"
+_OWNER_PLACEHOLDER = "__ORB_OWNER__"
+
+
+def owner_token(request: Request) -> str:
+    """A secret only the orb page knows (it is written into the page). Settings and
+    API approvals need it, so JARVIS, which talks to FCC directly, cannot approve itself."""
+    token = getattr(request.app.state, "orb_owner_token", None)
+    if token is None:
+        token = secrets.token_urlsafe(24)
+        request.app.state.orb_owner_token = token
+    return token
+
+
+def require_owner(request: Request) -> None:
+    require_loopback_admin(request)
+    sent = request.headers.get("x-orb-owner", "")
+    if not sent or not hmac.compare_digest(sent, owner_token(request)):
+        raise HTTPException(
+            status_code=403, detail="Only the owner can do this, from the orb window."
+        )
+
+
 _ORB_ASSETS = frozenset({"orb.css", "orb.js", "core-orb.js", "sites.css", "sites.js"})
 
 
@@ -51,6 +79,42 @@ class OrbAdvisorPayload(BaseModel):
 
 class OrbAdvisePayload(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
+    helper: str = Field(default="", max_length=40)
+    compare: bool = False
+
+
+class OrbHelperPayload(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    model: str = Field(default="", max_length=200)
+    base_url: str = Field(default="", max_length=300)
+    key: str = Field(default="", max_length=400)
+
+
+class OrbApiCallPayload(BaseModel):
+    api: str = Field(min_length=1, max_length=40)
+    params: dict[str, str] = Field(default_factory=dict)
+    approval_id: str = Field(default="", max_length=40)
+
+
+class OrbApiDecidePayload(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    decision: str = Field(pattern="^(once|always|no)$")
+
+
+class OrbApiConfigPayload(BaseModel):
+    api: str = Field(min_length=1, max_length=40)
+    enabled: bool | None = None
+    always: bool | None = None
+    key: str | None = Field(default=None, max_length=300)
+    cx: str | None = Field(default=None, max_length=200)
+
+
+class OrbApiCustomPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    url: str = Field(min_length=12, max_length=400)
+    about: str = Field(default="", max_length=200)
+    key: str = Field(default="", max_length=300)
+    key_param: str = Field(default="", max_length=40)
 
 
 class OrbVoicePayload(BaseModel):
@@ -61,6 +125,20 @@ class OrbVoicePayload(BaseModel):
 
 class OrbYouTubePayload(BaseModel):
     url: str = Field(min_length=10, max_length=400)
+    speakers: int | None = Field(default=None, ge=1, le=12)
+    label_speakers: bool = True
+
+
+def _speaker_options(request: Request) -> tuple[int | None, bool]:
+    """?speakers=3 (how many people talk) and ?label_speakers=0 (plain lines)."""
+    raw = request.query_params.get("speakers", "")
+    count = int(raw) if raw.isdigit() and 1 <= int(raw) <= 12 else None
+    plain = request.query_params.get("label_speakers", "1").lower() in {
+        "0",
+        "false",
+        "no",
+    }
+    return count, not plain
 
 
 class OrbActivityPayload(BaseModel):
@@ -86,6 +164,19 @@ class OrbSpeakPayload(BaseModel):
     text: str = Field(min_length=1, max_length=1500)
 
 
+class OrbAutopilotPayload(BaseModel):
+    enabled: bool | None = None
+    study: bool | None = None
+    idle_minutes: int | None = Field(default=None, ge=1, le=240)
+    study_hours: str | None = Field(default=None, max_length=20)
+    keep_going_while_used: bool | None = None
+    plugged_in_only: bool | None = None
+
+
+class OrbPausePayload(BaseModel):
+    paused: bool
+
+
 class OrbResumePayload(BaseModel):
     topic: str = Field(default="", max_length=500)
 
@@ -108,8 +199,12 @@ def orb_studio(request: Request) -> OrbStudio:
         studio = OrbStudio(
             base_url,
             advisor_sender=advisor_sender,
+            helpers=AiHelpers(config_dir_path(), advisor_sender),
             voice=JarvisVoice(config_dir_path() / "orb_voice"),
-            ears=LocalEars(config_dir_path() / "orb_ears"),
+            ears=LocalEars(
+                config_dir_path() / "orb_ears",
+                speakers=SpeakerSplitter(config_dir_path() / "orb_speakers"),
+            ),
         )
         request.app.state.orb_studio = studio
     return studio
@@ -118,7 +213,9 @@ def orb_studio(request: Request) -> OrbStudio:
 @router.get("/orb", include_in_schema=False)
 def orb_page(request: Request) -> HTMLResponse:
     require_loopback_admin(request)
+    orb_autopilot(request).start()  # JARVIS works and studies by itself from now on
     page = (ORB_STATIC_DIR / "orb.html").read_text(encoding="utf-8")
+    page = page.replace(_OWNER_PLACEHOLDER, owner_token(request))
     return HTMLResponse(page.replace(_VERSION_PLACEHOLDER, package_version()))
 
 
@@ -219,7 +316,7 @@ def orb_inbox(request: Request, after: int = 0) -> dict[str, object]:
 @router.post("/orb/api/advisor")
 def orb_set_advisor(payload: OrbAdvisorPayload, request: Request) -> dict[str, object]:
     """Turn the read-only API advisor on (model name) or off (null)."""
-    require_loopback_admin(request)
+    require_owner(request)
     studio = orb_studio(request)
     try:
         studio.set_advisor(payload.model)
@@ -234,8 +331,10 @@ async def orb_advise(payload: OrbAdvisePayload, request: Request) -> dict[str, o
     require_loopback_admin(request)
     studio = orb_studio(request)
     try:
-        advice = await asyncio.to_thread(studio.advise, payload.question)
-    except RuntimeError as exc:
+        advice = await asyncio.to_thread(
+            studio.advise, payload.question, payload.helper, payload.compare
+        )
+    except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {"advice": advice, "advisor_model": studio.advisor_model}
 
@@ -288,7 +387,7 @@ async def orb_speak(payload: OrbSpeakPayload, request: Request) -> Response:
 @router.post("/orb/api/privacy")
 def orb_privacy(payload: OrbPrivacyPayload, request: Request) -> dict[str, object]:
     """Local only (default on): the advisor may only use a model on this PC."""
-    require_loopback_admin(request)
+    require_owner(request)
     studio = orb_studio(request)
     studio.set_local_only(payload.local_only)
     return {"local_only": studio.local_only, "advisor_model": studio.advisor_model}
@@ -344,7 +443,12 @@ async def orb_transcribe(request: Request) -> dict[str, object]:
         request, "FCC Whisper transcribing", "Transcribing audio"
     )
     try:
-        out = await asyncio.to_thread(ears.transcribe_file, audio, report)
+        count, labels = _speaker_options(request)
+        out = await asyncio.to_thread(
+            lambda: ears.transcribe_file(
+                audio, report, speakers=count, label_speakers=labels
+            )
+        )
     except EarsError as exc:
         orb_studio(request).activity.update(task_id, detail=str(exc))
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -396,7 +500,11 @@ async def orb_youtube_transcript(
         got = await asyncio.to_thread(_youtube(request).download, payload.url, fetched)
         _, heard = _progress(request, "FCC Whisper transcribing", "YouTube transcript")
         out = await asyncio.to_thread(
-            ears.transcribe_file, got["path"].read_bytes(), heard
+            ears.transcribe_file,
+            got["path"].read_bytes(),
+            heard,
+            speakers=payload.speakers,
+            label_speakers=payload.label_speakers,
         )
     except YouTubeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -452,3 +560,205 @@ def _progress(request: Request, label: str, default_title: str):
         board.update(task_id, percent=percent, detail=f"{label} {percent:.0f}%")
 
     return task_id, report
+
+
+# ---------- autopilot: workflows and the Study Corner, by itself ----------
+def orb_autopilot(request: Request) -> Autopilot:
+    pilot = getattr(request.app.state, "orb_autopilot", None)
+    if pilot is None:
+        pilot = Autopilot(orb_studio(request), config_dir_path() / "orb_autopilot")
+        request.app.state.orb_autopilot = pilot
+    return pilot
+
+
+@router.get("/orb/api/autopilot")
+def orb_autopilot_status(request: Request) -> dict[str, object]:
+    """What the autopilot is doing, its settings, the journal tail and any study summary."""
+    require_loopback_admin(request)
+    pilot = orb_autopilot(request)
+    pilot.start()
+    return pilot.status()
+
+
+@router.post("/orb/api/autopilot")
+def orb_autopilot_settings(
+    payload: OrbAutopilotPayload, request: Request
+) -> dict[str, object]:
+    require_owner(request)
+    try:
+        settings = orb_autopilot(request).update_settings(
+            payload.model_dump(exclude_none=True)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"settings": settings}
+
+
+@router.post("/orb/api/autopilot/pause")
+def orb_autopilot_pause(
+    payload: OrbPausePayload, request: Request
+) -> dict[str, object]:
+    require_owner(request)
+    pilot = orb_autopilot(request)
+    pilot.set_paused(payload.paused)
+    return {"paused": pilot.paused}
+
+
+@router.post("/orb/api/autopilot/kick")
+def orb_autopilot_kick(request: Request) -> dict[str, object]:
+    """Look for work now (JARVIS calls this right after starting a workflow)."""
+    require_loopback_admin(request)
+    pilot = orb_autopilot(request)
+    pilot.start()
+    pilot.kick()
+    return {"kicked": True}
+
+
+@router.post("/orb/api/autopilot/summary/dismiss")
+def orb_autopilot_dismiss(request: Request) -> dict[str, object]:
+    require_owner(request)
+    orb_autopilot(request).dismiss_summary()
+    return {"dismissed": True}
+
+
+# ---------- AI helpers (advice only) and the API library ----------
+def _helpers(request: Request) -> AiHelpers:
+    helpers = orb_studio(request).helpers
+    if helpers is None:
+        raise HTTPException(status_code=503, detail="AI helpers are not available.")
+    return helpers
+
+
+@router.get("/orb/api/helpers")
+def orb_helpers(request: Request) -> dict[str, object]:
+    require_loopback_admin(request)
+    return {**_helpers(request).public(), "local_only": orb_studio(request).local_only}
+
+
+@router.post("/orb/api/helpers")
+def orb_helper_add(payload: OrbHelperPayload, request: Request) -> dict[str, object]:
+    require_owner(request)
+    try:
+        out = _helpers(request).add(
+            payload.name, payload.model, base_url=payload.base_url, key=payload.key
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    studio = orb_studio(request)
+    with studio._lock:
+        studio._wire_advisor()
+    return out
+
+
+@router.post("/orb/api/helpers/remove")
+def orb_helper_remove(payload: OrbHelperPayload, request: Request) -> dict[str, object]:
+    require_owner(request)
+    return _helpers(request).remove(payload.name)
+
+
+@router.post("/orb/api/helpers/test")
+async def orb_helper_test(
+    payload: OrbHelperPayload, request: Request
+) -> dict[str, object]:
+    require_owner(request)
+    studio = orb_studio(request)
+    try:
+        answer = await asyncio.to_thread(
+            studio.advise,
+            "Which of my tools saves a note to long-term memory? One line.",
+            payload.name,
+        )
+    except (HelperError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"ok": True, "answer": answer[:600]}
+
+
+def _apis(request: Request) -> ApiLibrary:
+    library = getattr(request.app.state, "orb_apis", None)
+    if library is None:
+        library = ApiLibrary(config_dir_path())
+        request.app.state.orb_apis = library
+    return library
+
+
+@router.get("/orb/api/apis")
+def orb_apis_list(request: Request) -> dict[str, object]:
+    require_loopback_admin(request)
+    library = _apis(request)
+    return {**library.listing(), "pending": library.pending_list()}
+
+
+@router.post("/orb/api/apis/call")
+async def orb_apis_call(
+    payload: OrbApiCallPayload, request: Request
+) -> dict[str, object]:
+    """JARVIS calls an API. Without the owner's OK (or "always allowed") it gets a request id back."""
+    require_loopback_admin(request)
+    library = _apis(request)
+    try:
+        out = await asyncio.to_thread(
+            library.call, payload.api, payload.params, payload.approval_id
+        )
+    except ApiError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    board = orb_studio(request).activity
+    if out.get("needs_ok"):
+        board.note(f"JARVIS wants to use {out['api']}: {out['sends']}", "apis")
+    else:
+        board.note(f"Used {out.get('api')}", "apis")
+    return out
+
+
+@router.get("/orb/api/apis/find")
+async def orb_apis_find(q: str, request: Request) -> dict[str, object]:
+    require_loopback_admin(request)
+    try:
+        return await asyncio.to_thread(_apis(request).find, q[:120])
+    except ApiError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/orb/api/apis/decide")
+def orb_apis_decide(
+    payload: OrbApiDecidePayload, request: Request
+) -> dict[str, object]:
+    require_owner(request)
+    try:
+        return _apis(request).decide(payload.id, payload.decision)
+    except ApiError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/orb/api/apis/configure")
+def orb_apis_configure(
+    payload: OrbApiConfigPayload, request: Request
+) -> dict[str, object]:
+    require_owner(request)
+    extra = {"cx": payload.cx} if payload.cx is not None else None
+    try:
+        return _apis(request).configure(
+            payload.api,
+            enabled=payload.enabled,
+            always=payload.always,
+            key=payload.key,
+            extra=extra,
+        )
+    except ApiError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/orb/api/apis/custom")
+def orb_apis_custom(
+    payload: OrbApiCustomPayload, request: Request
+) -> dict[str, object]:
+    require_owner(request)
+    try:
+        return _apis(request).add_custom(
+            payload.name,
+            payload.url,
+            about=payload.about,
+            key=payload.key,
+            key_param=payload.key_param,
+        )
+    except (ApiError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

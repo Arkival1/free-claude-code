@@ -39,6 +39,24 @@ html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 
 #activity { position: fixed; left: 14px; top: 14px; width: min(330px, 62vw); z-index: 3; font-size: 12.5px; }
 #actToggle { background: rgba(4,20,34,.9); color: var(--glow); border: 1px solid color-mix(in srgb, var(--glow) 40%, transparent);
   border-radius: 14px; padding: 5px 11px; cursor: pointer; font-size: 13px; }
+#pilot, #away { margin-top: 6px; }
+#pilot .head button, #away .head button { background: rgba(4,20,34,.9); color: #cfefff; border: 1px solid rgba(63,208,255,.3);
+  border-radius: 8px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
+#pilot.working { border-color: rgba(255,200,97,.45); }
+#pilot.paused #pilotState { color: #ff9a7a; }
+#away { border-color: rgba(255,200,97,.6); }
+#away[hidden] { display: none; }
+#awayText { white-space: pre-line; }
+#helperSettings, #apiSettings { border: 1px solid #1d4660; border-radius: 10px; padding: 8px 10px; display: grid; gap: 6px; margin: 4px 0 8px; }
+#helperSettings legend, #apiSettings legend { color: #cfefff; padding: 0 4px; }
+#apiList .api { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; font-size: 12px; }
+#apiList .api input[type=checkbox] { width: auto; }
+#apiList .api .key { grid-column: 1 / -1; }
+#asks .task { border-color: rgba(255,200,97,.7); margin-top: 6px; }
+#asks .row { display: flex; gap: 6px; flex-wrap: wrap; }
+#asks button { background: rgba(4,20,34,.9); color: #cfefff; border: 1px solid rgba(63,208,255,.3); border-radius: 8px; padding: 3px 9px; cursor: pointer; }
+#pilotSettings { border: 1px solid #1d4660; border-radius: 10px; padding: 8px 10px; display: grid; gap: 6px; margin: 4px 0 8px; }
+#pilotSettings legend { color: #cfefff; padding: 0 4px; }
 #actBody { margin-top: 6px; display: grid; gap: 8px; }
 #actBody[hidden] { display: none; }
 .task { background: rgba(3,14,26,.92); border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 9px 10px; display: grid; gap: 5px; }

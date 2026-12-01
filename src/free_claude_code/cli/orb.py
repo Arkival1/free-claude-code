@@ -13,6 +13,7 @@ from urllib.error import URLError
 from urllib.request import Request
 
 from free_claude_code.application.orb.ears import LocalEars
+from free_claude_code.application.orb.speakers import SpeakerSplitter
 from free_claude_code.application.orb.voice import JarvisVoice
 from free_claude_code.cli.local_http import open_local_request
 from free_claude_code.config.loader import get_settings
@@ -114,16 +115,18 @@ def prepare(root: Path | None = None) -> bool:
     log = base / "orb_prepare.log"
     voice = JarvisVoice(base / "orb_voice")
     ears = LocalEars(base / "orb_ears")
-    voice.start_download()
-    ears.start_download()
-    voice.wait()
-    ears.wait()
+    speakers = SpeakerSplitter(base / "orb_speakers")
+    for part in (voice, ears, speakers):
+        part.start_download()
+    for part in (voice, ears, speakers):
+        part.wait()
     lines = [
         "Voice: " + ("ready" if voice.files_ready() else voice.error or "not ready"),
         "Ears: " + ("ready" if ears.ready() else ears.error or "not ready"),
+        "Speakers: " + ("ready" if speakers.ready() else speakers.error or "not ready"),
     ]
     log.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return voice.files_ready() and ears.ready()
+    return voice.files_ready() and ears.ready() and speakers.ready()
 
 
 def launch(argv: Sequence[str] | None = None) -> None:

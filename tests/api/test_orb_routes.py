@@ -44,8 +44,13 @@ class FakeBrain(OrbBrain):
         return self.memory_note
 
 
-def local_client(app, origin=None):
+def local_client(app, origin=None, owner=True):
+    """The orb page: it knows the owner token. owner=False is JARVIS talking to FCC directly."""
     headers = {"origin": origin} if origin else {}
+    if owner:
+        token = getattr(app.state, "orb_owner_token", None) or "test-owner-token"
+        app.state.orb_owner_token = token
+        headers["x-orb-owner"] = token
     return TestClient(
         app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000), headers=headers
     )
@@ -342,3 +347,114 @@ def test_activity_feed_and_jarvis_job_progress():
     )
     evil = local_client(app, origin="https://evil.example")
     assert evil.post("/orb/api/activity", json={"note": "x"}).status_code == 403
+
+
+def test_autopilot_routes_show_status_change_settings_and_pause(tmp_path, monkeypatch):
+    from free_claude_code.application.orb.autopilot import Autopilot
+
+    app, _ = app_with_fake_brain()
+    pilot = Autopilot(app.state.orb_studio, tmp_path / "ap", idle_seconds=lambda: None)
+    monkeypatch.setattr(pilot, "start", lambda: False)  # no background thread here
+    app.state.orb_autopilot = pilot
+    client = local_client(app)
+    status = client.get("/orb/api/autopilot").json()
+    assert status["settings"]["enabled"] is True and status["settings"]["study"] is True
+    assert (
+        client.post("/orb/api/autopilot", json={"study_hours": "nope"}).status_code
+        == 400
+    )
+    got = client.post(
+        "/orb/api/autopilot", json={"idle_minutes": 5, "study_hours": "01:00-06:00"}
+    ).json()
+    assert got["settings"]["idle_minutes"] == 5
+    assert client.post("/orb/api/autopilot/pause", json={"paused": True}).json() == {
+        "paused": True
+    }
+    assert client.post("/orb/api/autopilot/kick").json() == {"kicked": True}
+    pilot.summary = "While you were away: x"
+    assert client.post("/orb/api/autopilot/summary/dismiss").json() == {
+        "dismissed": True
+    }
+    assert client.get("/orb/api/autopilot").json()["summary"] == ""
+    assert (
+        client.get(
+            "/orb/api/autopilot", headers={"origin": "https://evil.example"}
+        ).status_code
+        == 403
+    )
+
+
+def test_only_the_orb_page_can_change_helpers_and_approve_apis(tmp_path):
+    from free_claude_code.application.orb.apis import ApiLibrary
+    from free_claude_code.application.orb.helpers import AiHelpers
+
+    app, _ = app_with_fake_brain()
+    app.state.orb_studio.helpers = AiHelpers(
+        tmp_path, None, resolve=lambda h: ["140.82.112.21"]
+    )
+    app.state.orb_apis = ApiLibrary(tmp_path, resolve=lambda h: ["140.82.112.21"])
+    pilot = type("P", (), {"start": lambda self: False})()
+    app.state.orb_autopilot = pilot
+    client = local_client(app, owner=False)
+    page = client.get("/orb").text
+    token = page.split('name="orb-owner" content="')[1].split('"')[0]
+    assert len(token) > 20 and "__ORB_OWNER__" not in page
+    body = {"name": "Groq", "model": "groq/llama-3.3-70b-versatile"}
+    assert (
+        client.post("/orb/api/helpers", json=body).status_code == 403
+    )  # JARVIS has no token
+    assert (
+        client.post(
+            "/orb/api/helpers", json=body, headers={"x-orb-owner": "wrong"}
+        ).status_code
+        == 403
+    )
+    ok = client.post("/orb/api/helpers", json=body, headers={"x-orb-owner": token})
+    assert ok.status_code == 200 and ok.json()["helpers"][0]["name"] == "Groq"
+    asked = client.post(
+        "/orb/api/apis/call", json={"api": "news", "params": {"q": "batteries"}}
+    ).json()
+    assert asked["needs_ok"]
+    decide = {"id": asked["needs_ok"], "decision": "always"}
+    assert (
+        client.post("/orb/api/apis/decide", json=decide).status_code == 403
+    )  # JARVIS cannot approve itself
+    assert (
+        client.post(
+            "/orb/api/apis/decide", json=decide, headers={"x-orb-owner": token}
+        ).json()["status"]
+        == "approved"
+    )
+    assert client.get("/orb/api/apis").json()["pending"] == []
+    bad = client.post(
+        "/orb/api/apis/configure", json={"api": "nope"}, headers={"x-orb-owner": token}
+    )
+    assert bad.status_code == 400
+
+
+def test_jarvis_cannot_change_local_only_advisor_or_autopilot_settings(
+    tmp_path, monkeypatch
+):
+    from free_claude_code.application.orb.autopilot import Autopilot
+
+    app, _ = app_with_fake_brain()
+    pilot = Autopilot(app.state.orb_studio, tmp_path / "ap", idle_seconds=lambda: None)
+    monkeypatch.setattr(pilot, "start", lambda: False)
+    app.state.orb_autopilot = pilot
+    jarvis = local_client(app, owner=False)
+    for path, body in [
+        ("/orb/api/privacy", {"local_only": False}),
+        ("/orb/api/advisor", {"model": "x"}),
+        ("/orb/api/autopilot", {"study": False}),
+        ("/orb/api/autopilot/pause", {"paused": True}),
+    ]:
+        assert jarvis.post(path, json=body).status_code == 403, path
+    assert (
+        jarvis.post("/orb/api/autopilot/kick").status_code == 200
+    )  # JARVIS may wake it
+    assert (
+        local_client(app)
+        .post("/orb/api/autopilot/pause", json={"paused": True})
+        .status_code
+        == 200
+    )

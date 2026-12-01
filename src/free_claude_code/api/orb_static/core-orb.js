@@ -13,6 +13,19 @@
     offline: { spin: 0.04, swirl: 0.0, heat: 0.3, spread: 0.0, streak: 0.05 },
   };
 
+  /* Breathing: in for about 40% of each breath, out for 55%, a short rest. Calm at
+     rest (about 10 breaths a minute), quicker while thinking or listening. 0..1. */
+  const BREATH_SECONDS = { idle: 6.2, thinking: 3.6, listening: 3.2, hearing: 3.2, speaking: 4.2, offline: 9, error: 5 };
+  function breath(t, mood) {
+    const period = BREATH_SECONDS[mood] || BREATH_SECONDS.idle;
+    const p = (t % period) / period;
+    const ease = (x) => 0.5 - 0.5 * Math.cos(Math.PI * x);
+    if (p < 0.4) return ease(p / 0.4);
+    if (p < 0.95) return 1 - ease((p - 0.4) / 0.55);
+    return 0;
+  }
+  window.jarvisBreath = breath;
+
   function createCoreOrb(canvas) {
     const ctx = canvas.getContext("2d");
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -120,7 +133,8 @@
       const cx = width / 2 + Math.sin(t * 0.37) * width * 0.035 + state.tiltY * width * 0.05;
       const cy = height / 2 + Math.cos(t * 0.29) * height * 0.03 + state.tiltX * height * 0.05;
       const base = Math.min(width, height) * 0.34;
-      const breathe = 1 + 0.025 * Math.sin(t * 1.3) + level * 0.18 + state.burst * 0.25;
+      const br = breath(t, state.name) * (still ? 0.35 : 1);
+      const breathe = 1 + 0.05 * br + level * 0.18 + state.burst * 0.25;
       const radius = base * breathe;
 
       ctx.clearRect(0, 0, width, height);
@@ -128,12 +142,12 @@
 
       // Halo and core glow.
       const halo = ctx.createRadialGradient(cx, cy, radius * 0.6, cx, cy, radius * 1.7);
-      halo.addColorStop(0, `rgba(255, 170, 60, ${0.1 * c.heat})`);
+      halo.addColorStop(0, `rgba(255, 170, 60, ${0.1 * c.heat * (0.75 + 0.6 * br)})`);
       halo.addColorStop(1, "rgba(255, 140, 20, 0)");
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, width, height);
       const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius * (0.8 + level * 0.3));
-      glow.addColorStop(0, `rgba(255, 250, 230, ${0.85 * c.heat})`);
+      glow.addColorStop(0, `rgba(255, 250, 230, ${0.85 * c.heat * (0.88 + 0.18 * br)})`);
       glow.addColorStop(0.12, `rgba(255, 214, 130, ${0.6 * c.heat})`);
       glow.addColorStop(0.45, `rgba(230, 140, 40, ${0.2 * c.heat})`);
       glow.addColorStop(1, "rgba(120, 50, 0, 0)");

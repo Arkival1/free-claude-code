@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="orb-owner" content="__ORB_OWNER__">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JARVIS</title>
   <link rel="icon" href="/orb/assets/__FCC_VERSION__/app-icon.svg">
@@ -17,6 +18,15 @@
   </form>
   <section id="activity" aria-label="What JARVIS is doing">
     <button id="actToggle" type="button">Activity</button>
+    <div id="pilot" class="task pilot" aria-live="polite">
+      <div class="head"><b id="pilotState">Autopilot</b><button id="pilotPause" type="button">Pause</button></div>
+      <div id="pilotWhat" class="step"></div>
+    </div>
+    <div id="away" class="task away" hidden>
+      <div class="head"><b>While you were away</b><button id="awayOk" type="button">Got it</button></div>
+      <div id="awayText" class="detail"></div>
+    </div>
+    <div id="asks" aria-live="polite"></div>
     <div id="actBody" aria-live="polite"></div>
   </section>
   <div id="corner">
@@ -32,12 +42,38 @@
     <label class="check"><input id="effect" type="checkbox" checked> AI-in-the-room effect (original Jarvis sound)</label>
     <label>Speed <input id="rate" type="range" min="0.7" max="1.4" step="0.05"></label>
     <label>Model <select id="model"><option value="">(loaded model)</option></select></label>
-    <label class="check"><input id="localOnly" type="checkbox" checked> Local only: nothing leaves this PC
-      <small>Voice, ears, model and advisor all run here. Turn off only to let an API advisor help.</small></label>
+    <label class="check"><input id="localOnly" type="checkbox" checked> Local only: every AI model runs on this PC
+      <small>Voice, ears and model run here either way. Turn off to let online AI helpers give advice.</small></label>
     <div id="earsInfo" class="hint"></div>
     <label class="check"><input id="advisorOn" type="checkbox"> Advisor: let a second model give JARVIS advice
       <small>It can only search and read JARVIS's tool list. It cannot run tools or see your notes, memory or files.</small></label>
     <label>Advisor model <input id="advisorModel" type="text" placeholder="lmstudio/&lt;model name&gt;"></label>
+    <fieldset id="helperSettings">
+      <legend>AI helpers (advice only)</legend>
+      <small>They only get JARVIS's question and its tool list, never your notes or files. JARVIS asks them when it needs to.</small>
+      <div id="helperList" class="hint"></div>
+      <label>Name <input id="hName" type="text" maxlength="40" placeholder="Groq"></label>
+      <label>Model <input id="hModel" type="text" maxlength="200" placeholder="groq/llama-3.3-70b-versatile or openai/gpt-4.1-mini"></label>
+      <label>Web address (only for a direct API) <input id="hUrl" type="text" maxlength="300" placeholder="https://models.github.ai/inference"></label>
+      <label>Key (only for a direct API) <input id="hKey" type="password" maxlength="400" autocomplete="off"></label>
+      <div class="row"><button id="hAdd" type="button">Add helper</button><button id="hGithub" type="button">GitHub Models</button></div>
+      <small>Models FCC already serves (from FCC's own provider settings) need no web address or key here.</small>
+    </fieldset>
+    <fieldset id="apiSettings">
+      <legend>APIs (weather, news...)</legend>
+      <small>Each use asks you first unless you tick "always". Keys stay on this PC.</small>
+      <div id="apiList"></div>
+    </fieldset>
+    <fieldset id="pilotSettings">
+      <legend>Autopilot</legend>
+      <label class="check"><input id="pilotOn" type="checkbox" checked> Work on workflows by itself
+        <small>Workflows you start run stage by stage to the end, with no stops.</small></label>
+      <label class="check"><input id="studyOn" type="checkbox" checked> Study on its own (Study Corner)</label>
+      <label>Study when the PC has been idle for (minutes) <input id="idleMin" type="number" min="1" max="240"></label>
+      <label>Study hours (empty = any time) <input id="studyHours" type="text" placeholder="01:00-06:00" maxlength="20"></label>
+      <label class="check"><input id="keepGoing" type="checkbox"> Keep studying while I use the PC</label>
+      <label class="check"><input id="plugged" type="checkbox" checked> Only study when plugged in</label>
+    </fieldset>
     <div class="row">
       <button id="testVoice" type="button">Test voice</button>
       <button id="newChat" type="button" title="Save this conversation to Obsidian and start fresh">New chat (save to memory)</button>

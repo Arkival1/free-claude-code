@@ -38,6 +38,9 @@
   applyTheme();
   const sparks = Array.from({ length: 70 }, () => ({ a: Math.random() * Math.PI * 2, r: 1 + Math.random() * 1.6, s: 0.1 + Math.random() * 0.5, z: Math.random() }));
   let state = "idle", level = 0, target = 0, t = 0, busy = false;
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // It breathes: slow and calm at rest, quicker while thinking or listening (core-orb.js).
+  const breathOf = window.jarvisBreath || ((tt) => 0.5 - 0.5 * Math.cos((tt % 6.2) / 6.2 * Math.PI * 2));
   let voiceOn = store.get("voiceOn", true);
   let audioLevel = 0;
   let lastSay = 0;
@@ -50,7 +53,9 @@
   }
   addEventListener("resize", resize); resize();
 
+  let glowBreath = 0;
   function glowCore(cx, cy, rad, r, g, b) {
+    rad *= 1 + 0.06 * glowBreath;
     const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
     core.addColorStop(0, "rgba(255,252,240,0.97)");
     core.addColorStop(0.3, `rgba(${r},${g},${b},0.85)`);
@@ -83,6 +88,7 @@
     else target = 0.12 + 0.06 * Math.sin(t * 1.4);
     if (state === "speaking" && audioLevel > 0) target = 0.3 + audioLevel;
     level += (target - level) * 0.12;
+    glowBreath = breathOf(t, state) * (still ? 0.35 : 1);
     if (theme.style === "core" && coreOrb) {
       ctx.clearRect(0, 0, innerWidth, innerHeight);
       coreOrb.setState(state === "error" ? "offline" : state);
@@ -90,12 +96,14 @@
       return requestAnimationFrame(draw);
     }
     const [r, g, b] = theme.colors[state] || theme.colors.idle;
-    const w = innerWidth, h = innerHeight, cx = w / 2, cy = h * 0.44;
-    const base = Math.min(w, h) * 0.17;
+    const br = breathOf(t, state) * (still ? 0.35 : 1);
+    const w = innerWidth, h = innerHeight, cx = w / 2;
+    const cy = h * 0.44 + (still ? 0 : Math.sin(t * 0.45) * h * 0.008);   // floats a little
+    const base = Math.min(w, h) * 0.17 * (1 + 0.05 * br);
     const spin = state === "thinking" ? 2.4 : 0.6;
     ctx.clearRect(0, 0, w, h);
     const halo = ctx.createRadialGradient(cx, cy, base * 0.2, cx, cy, base * (2.6 + level));
-    halo.addColorStop(0, `rgba(${r},${g},${b},${0.20 + level * 0.25})`);
+    halo.addColorStop(0, `rgba(${r},${g},${b},${0.16 + 0.12 * br + level * 0.25})`);
     halo.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = halo; ctx.fillRect(0, 0, w, h);
 
@@ -306,9 +314,11 @@
   function setState(s) { state = s; }
 
   // ---------- talking to the server ----------
+  // Only this page knows the owner token (written into it by FCC): settings and API approvals need it.
+  const OWNER = (document.querySelector('meta[name="orb-owner"]') || {}).content || "";
   async function api(path, body) {
     const res = await fetch(path, body === undefined ? {} : {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      method: "POST", headers: { "Content-Type": "application/json", "X-Orb-Owner": OWNER }, body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
@@ -522,6 +532,114 @@
     setTimeout(pollActivity, 1000);
   }
   pollActivity();
+
+  // ---------- autopilot: works on workflows and studies by itself ----------
+  const PILOT_WORD = { working: "working", idle: "resting", waiting: "waiting", paused: "paused", starting: "starting" };
+  let pilotPaused = false;
+  async function pollPilot() {
+    try {
+      const p = await api("/orb/api/autopilot");
+      pilotPaused = p.paused;
+      $("pilot").className = "task pilot " + p.state;
+      $("pilotState").textContent = `Autopilot: ${PILOT_WORD[p.state] || p.state}`;
+      $("pilotPause").textContent = p.paused ? "Resume" : "Pause";
+      const c = p.current || {};
+      let what = "";
+      if (p.state === "working" && c.title) {
+        what = `${c.kind === "study" ? "Studying" : "Working on"} ${c.workflow || ""}: ${c.title} · ${c.stage || ""}`;
+        if (c.last_tool) what += ` · ${c.last_tool.replace(/^.*__/, "")}`;
+      } else {
+        what = p.why || "Nothing to do. Start a workflow, or it studies when the PC is idle.";
+      }
+      $("pilotWhat").textContent = what;
+      $("away").hidden = !p.summary;
+      $("awayText").textContent = p.summary || "";
+      const s = p.settings || {};
+      const active = document.activeElement;
+      if (active !== $("idleMin") && active !== $("studyHours")) {
+        $("pilotOn").checked = !!s.enabled; $("studyOn").checked = !!s.study; $("keepGoing").checked = !!s.keep_going_while_used;
+        $("plugged").checked = !!s.plugged_in_only; $("idleMin").value = s.idle_minutes ?? 15; $("studyHours").value = s.study_hours || "";
+      }
+    } catch { /* FCC restarting */ }
+    setTimeout(pollPilot, 4000);
+  }
+  $("pilotPause").onclick = () => api("/orb/api/autopilot/pause", { paused: !pilotPaused }).then(pollPilot).catch(() => {});
+  $("awayOk").onclick = () => api("/orb/api/autopilot/summary/dismiss", {}).then(() => { $("away").hidden = true; }).catch(() => {});
+  const savePilot = () => api("/orb/api/autopilot", {
+    enabled: $("pilotOn").checked, study: $("studyOn").checked, keep_going_while_used: $("keepGoing").checked,
+    plugged_in_only: $("plugged").checked, idle_minutes: Number($("idleMin").value) || 15, study_hours: $("studyHours").value.trim(),
+  }).catch((err) => { $("info").textContent = err.message; });
+  for (const id of ["pilotOn", "studyOn", "keepGoing", "plugged", "idleMin", "studyHours"]) $(id).onchange = savePilot;
+  pollPilot();
+
+  // ---------- AI helpers + APIs ----------
+  async function drawHelpers() {
+    try {
+      const h = await api("/orb/api/helpers");
+      const list = $("helperList"); list.replaceChildren();
+      if (!h.helpers.length) list.textContent = "None yet.";
+      for (const x of h.helpers) {
+        const line = el("div", null, `${x.name}: ${x.model}${x.base_url ? " (direct API)" : " (via FCC)"} `);
+        const rm = el("button", null, "Remove"); rm.type = "button";
+        rm.onclick = () => api("/orb/api/helpers/remove", { name: x.name }).then(drawHelpers).catch((e) => { $("info").textContent = e.message; });
+        const test = el("button", null, "Test"); test.type = "button";
+        test.onclick = () => { $("info").textContent = "Testing " + x.name + "..."; api("/orb/api/helpers/test", { name: x.name })
+          .then((r) => { $("info").textContent = r.answer; }).catch((e) => { $("info").textContent = e.message; }); };
+        line.append(test, rm); list.append(line);
+      }
+      if (h.local_only && h.helpers.length) list.append(el("div", null, "Local only is on: only helpers on this PC are used."));
+    } catch { /* FCC restarting */ }
+  }
+  $("hGithub").onclick = () => { $("hName").value = "GitHub Models"; $("hModel").value = "openai/gpt-4.1-mini"; $("hUrl").value = "https://models.github.ai/inference";
+    $("info").textContent = "Paste a GitHub token with Models: read (github.com/settings/personal-access-tokens), then Add helper."; };
+  $("hAdd").onclick = () => api("/orb/api/helpers", { name: $("hName").value, model: $("hModel").value, base_url: $("hUrl").value.trim(), key: $("hKey").value })
+    .then(() => { $("hKey").value = ""; drawHelpers(); $("info").textContent = "Helper added."; }).catch((e) => { $("info").textContent = e.message; });
+
+  async function drawApis() {
+    try {
+      const a = await api("/orb/api/apis");
+      const box = $("apiList"); box.replaceChildren();
+      for (const x of a.apis) {
+        const row = el("div", "api");
+        const on = document.createElement("input"); on.type = "checkbox"; on.checked = x.enabled; on.title = "On";
+        const always = document.createElement("input"); always.type = "checkbox"; always.checked = x.always_allowed; always.title = "Always allowed (no asking)";
+        const name = el("label", null, x.name); name.title = x.about; name.prepend(on);
+        const al = el("label", null, " always"); al.prepend(always);
+        const status = el("span", "hint", x.ready ? "ready" : (x.needs_key && !x.has_key ? "needs a key" : "off"));
+        on.onchange = () => api("/orb/api/apis/configure", { api: x.api, enabled: on.checked }).then(drawApis);
+        always.onchange = () => api("/orb/api/apis/configure", { api: x.api, always: always.checked }).then(drawApis);
+        row.append(name, al, status);
+        if (x.needs_key) {
+          const key = document.createElement("input"); key.type = "password"; key.className = "key"; key.autocomplete = "off";
+          key.placeholder = x.has_key ? "key saved (type to replace)" : `paste the ${x.name} key`;
+          key.onchange = () => api("/orb/api/apis/configure", { api: x.api, key: key.value, enabled: true }).then(drawApis);
+          row.append(key);
+          if (x.api === "google") {
+            const cx = document.createElement("input"); cx.className = "key"; cx.placeholder = "search engine id (cx)";
+            cx.onchange = () => api("/orb/api/apis/configure", { api: x.api, cx: cx.value }).then(drawApis);
+            row.append(cx);
+          }
+        }
+        box.append(row);
+      }
+      drawAsks(a.pending || []);
+    } catch { /* FCC restarting */ }
+  }
+  function drawAsks(pending) {
+    const box = $("asks"); box.replaceChildren();
+    for (const p of pending.slice(0, 3)) {
+      const card = el("div", "task");
+      card.append(el("b", null, `JARVIS wants to use ${p.api}`), el("div", "detail", `Sends: ${p.sends}`));
+      const row = el("div", "row");
+      for (const [label, decision] of [["Allow once", "once"], ["Always allow", "always"], ["Don't", "no"]]) {
+        const b = el("button", null, label); b.type = "button";
+        b.onclick = () => api("/orb/api/apis/decide", { id: p.id, decision }).then(drawApis).catch(() => {});
+        row.append(b);
+      }
+      card.append(row); box.append(card);
+    }
+  }
+  drawHelpers(); drawApis(); setInterval(drawApis, 5000);
 
   $("sitesBtn").onclick = () => window.open("/orb/sites", "_blank");
   paintVoiceToggle(); refreshStatus(); setInterval(refreshStatus, 15000); pollInbox();
