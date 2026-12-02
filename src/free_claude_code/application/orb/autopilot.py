@@ -687,6 +687,7 @@ class Autopilot:
         if not job_id:
             raise RuntimeError(started.get("error") or "the self-quiz did not start")
         self.journal("self-quiz running", run_id=run_id, job=job_id)
+        resumed = False
         while True:
             why = self._should_pause(kind)
             if why:
@@ -703,6 +704,16 @@ class Autopilot:
             self.current.update(last_tool=f"self-quiz: {job.get('detail', '')}"[:200])
             if status == "done":
                 break
+            if status == "stale" and not resumed:
+                # The program running the quiz was closed (FCC or LM Studio restarted). The quiz saved
+                # its place after every item, so start it again: it carries on from there.
+                resumed = True
+                self.journal("self-quiz resumed after a restart", run_id=run_id)
+                again = self._tool("quiz_start", {"run_id": run_id})
+                if again.get("already_finished"):
+                    break
+                job_id = again.get("id") or job_id
+                continue
             # A job always carries an "error" field (empty while it runs): only a real one counts.
             if status in ("failed", "stale", "cancelled") or (
                 job.get("error") and not status

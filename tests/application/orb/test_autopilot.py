@@ -386,3 +386,33 @@ def test_it_uses_every_desktop_app_unless_switched_off_but_never_installs(tmp_pa
         "content"
     ]
     assert "not used while working alone" in refused
+
+
+def test_a_quiz_left_stale_by_a_restart_is_resumed_not_failed(tmp_path):
+    jarvis = FakeJarvis()
+    jarvis.quiz = True
+    statuses = iter(["stale", "running", "done"])
+    original = jarvis.call
+
+    def call(name, args):
+        if name.endswith("job_status"):
+            jarvis.calls.append(("job_status", dict(args)))
+            return ok(
+                {
+                    "id": "job-9",
+                    "status": next(statuses),
+                    "error": "",
+                    "detail": "Item 41 of 200",
+                }
+            )
+        return original(name, args)
+
+    jarvis.call = call
+    pilot, *_ = make(tmp_path, jarvis=jarvis)
+    assert pilot.work("run-1", "owner") == "advanced"
+    names = [c[0] for c in jarvis.calls]
+    assert names.count("quiz_start") == 2 and jarvis.status == "done"
+    events = [e["event"] for e in pilot.journal_tail(20)]
+    assert (
+        "self-quiz resumed after a restart" in events and "stage failed" not in events
+    )
