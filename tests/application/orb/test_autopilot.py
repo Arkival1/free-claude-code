@@ -388,7 +388,7 @@ def test_it_uses_every_desktop_app_unless_switched_off_but_never_installs(tmp_pa
     assert "not used while working alone" in refused
 
 
-def test_a_quiz_left_stale_by_a_restart_is_resumed_not_failed(tmp_path):
+def test_a_quiz_left_stale_by_a_restart_is_resumed_not_failed(tmp_path, monkeypatch):
     jarvis = FakeJarvis()
     jarvis.quiz = True
     statuses = iter(["stale", "running", "done"])
@@ -407,7 +407,7 @@ def test_a_quiz_left_stale_by_a_restart_is_resumed_not_failed(tmp_path):
             )
         return original(name, args)
 
-    jarvis.call = call
+    monkeypatch.setattr(jarvis, "call", call)
     pilot, *_ = make(tmp_path, jarvis=jarvis)
     assert pilot.work("run-1", "owner") == "advanced"
     names = [c[0] for c in jarvis.calls]
