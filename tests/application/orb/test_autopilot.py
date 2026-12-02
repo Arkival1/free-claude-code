@@ -104,6 +104,7 @@ class FakeJarvis:
                 {
                     "id": "job-9",
                     "status": "done" if self.job_polls > 1 else "running",
+                    "error": "",
                     "detail": "Item 5 of 200",
                 }
             )

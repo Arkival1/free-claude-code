@@ -681,6 +681,8 @@ class Autopilot:
     # ---------- the self-quiz (a long background job inside JARVIS) ----------
     def _quiz(self, run_id: str, kind: str) -> str:
         started = self._tool("quiz_start", {"run_id": run_id})
+        if started.get("already_finished"):
+            return self._check(run_id, "self-quiz finished")
         job_id = started.get("id")
         if not job_id:
             raise RuntimeError(started.get("error") or "the self-quiz did not start")
@@ -701,7 +703,10 @@ class Autopilot:
             self.current.update(last_tool=f"self-quiz: {job.get('detail', '')}"[:200])
             if status == "done":
                 break
-            if status in ("failed", "stale", "cancelled") or "error" in job:
+            # A job always carries an "error" field (empty while it runs): only a real one counts.
+            if status in ("failed", "stale", "cancelled") or (
+                job.get("error") and not status
+            ):
                 raise RuntimeError(
                     f"self-quiz {status}: {job.get('error') or job.get('detail')}"[:300]
                 )
