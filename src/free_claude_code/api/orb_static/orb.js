@@ -357,7 +357,14 @@
       if (ears.downloading) setTimeout(() => refreshEars(false), 4000);
     } catch { ears = { ready: false }; }
   }
+  let pendingSend = 0;
+  function cancelSend() {
+    if (!pendingSend) return false;
+    clearTimeout(pendingSend); pendingSend = 0; you.textContent = ""; caption.textContent = "Cancelled.";
+    return true;
+  }
   async function orbClick() {
+    if (cancelSend()) return;
     if (state === "speaking") { stopSpeaking(); return; }
     if (recorder) { recorder.stop(); return; }
     if (busy) return;
@@ -373,7 +380,7 @@
     recorder = rec;
     rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     // Stop by itself after you finish speaking (1.4 s of quiet) or after 30 s.
-    let heard = false, quietSince = 0;
+    let heard = false, quietSince = 0, loudSince = 0;
     try {
       const ctxA = new AudioContext(), an = ctxA.createAnalyser(), buf = new Uint8Array(512);
       an.fftSize = 512; ctxA.createMediaStreamSource(stream).connect(an);
@@ -383,7 +390,9 @@
         let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
         audioLevel = Math.min(1, peak / 60);
         const now = performance.now();
-        if (peak > 12) { heard = true; quietSince = now; }
+        // A voice, not a bump: loud enough for a quarter of a second. Background chatter is quieter.
+        if (peak > 18) { if (!loudSince) loudSince = now; if (now - loudSince > 250) heard = true; quietSince = now; }
+        else if (now - quietSince > 400) loudSince = 0;
         if ((heard && now - quietSince > 1400) || now - started > 30000) { rec.stop(); return; }
         requestAnimationFrame(watch);
       };
@@ -399,7 +408,15 @@
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
         setState("idle");
-        if (data.text) ask(data.text); else { you.textContent = ""; caption.textContent = "I didn't catch that, sir."; }
+        let said = (data.text || "").trim();
+        if (!said || said.split(/\s+/).length < 2 && !/^jarvis/i.test(said)) { you.textContent = ""; caption.textContent = "I didn't catch that, sir."; return; }
+        if (store.get("wakeWord", false)) {
+          if (!/^(hey |ok |okay )?jarvis\b[,.!]?\s*/i.test(said)) { you.textContent = ""; caption.textContent = "(Ignored: it didn't start with \"Jarvis\".)"; return; }
+          said = said.replace(/^(hey |ok |okay )?jarvis\b[,.!]?\s*/i, "") || "Hello";
+        }
+        // Show what was heard for a moment: click the orb or press Esc to cancel it.
+        you.textContent = `Heard: "${said}" (sending... click the orb or press Esc to cancel)`;
+        pendingSend = setTimeout(() => { pendingSend = 0; ask(said); }, 1600);
       } catch (err) { setState("idle"); you.textContent = ""; caption.textContent = "Problem: " + err.message; }
     };
     rec.start(250);
@@ -407,7 +424,9 @@
   }
   canvas.addEventListener("click", orbClick);
   coreCanvas.addEventListener("click", orbClick);
-  addEventListener("keydown", (e) => { if (e.key === "Escape") stopSpeaking(); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!cancelSend()) stopSpeaking(); } });
+  $("wakeWord").checked = store.get("wakeWord", false);
+  $("wakeWord").onchange = (e) => store.set("wakeWord", e.target.checked);
 
   // ---------- JARVIS speaking from LM Studio (fcc_say) ----------
   async function pollInbox() {

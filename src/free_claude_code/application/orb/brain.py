@@ -16,7 +16,7 @@ from typing import Any, Protocol
 import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
-from .toolbox import openai_tool, select_tools
+from .toolbox import ALWAYS_TOOL_PATTERNS, openai_tool, select_tools
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 MAX_TOOL_ROUNDS = 8
@@ -92,6 +92,7 @@ class OrbBrain:
         self.tool_limit = tool_limit
         self.history: list[dict[str, Any]] = []
         self.memory_note = ""
+        self.hint = ""  # this turn's best tools (from JARVIS's tool_finder)
         self.resumed = False
         # Set by the studio when the owner turns the read-only API advisor on.
         self.advise_fn: Callable[[str], str] | None = None
@@ -148,9 +149,15 @@ class OrbBrain:
             self.history.append({"role": "user", "content": text})
             compacted = self._compact_if_needed()
             reply = OrbReply(text="", compacted=compacted, model=model)
+            fits = self._fitting_tools(text)
             offered = [
                 openai_tool(t)
-                for t in select_tools(self.toolbox.tools(), text, limit=self.tool_limit)
+                for t in select_tools(
+                    self.toolbox.tools(),
+                    text,
+                    always=(*ALWAYS_TOOL_PATTERNS, *fits),
+                    limit=self.tool_limit,
+                )
             ]
             if self.advise_fn is not None:
                 offered.append(ASK_ADVISOR_TOOL)
@@ -179,6 +186,32 @@ class OrbBrain:
             self.history.append({"role": "assistant", "content": reply.text})
             return reply
 
+    def _fitting_tools(self, text: str) -> list[str]:
+        """Ask JARVIS's tool_finder which tools fit this message, so a small model uses them
+        instead of answering from memory. Empty when JARVIS has no tool_finder."""
+        self.hint = ""
+        finder = self.toolbox.has("tool_finder")
+        if not finder:
+            return []
+        try:
+            found = json.loads(
+                tool_text(self.toolbox.call(finder, {"request": text[:500]}))
+            )
+        except ValueError, TypeError:
+            return []
+        picks = [
+            f
+            for f in (found.get("found") or [])
+            if isinstance(f, dict) and f.get("tool")
+        ][:3]
+        if not picks:
+            return []
+        self.hint = (
+            "Tools that fit this message (use them instead of answering from memory): "
+            + "; ".join(f"{f['tool']}: {f.get('example', '')}" for f in picks)
+        )
+        return [str(f["tool"]) for f in picks]
+
     def new_conversation(self) -> str:
         """Save the current talk to the vault and start fresh (memory stays)."""
         with self._lock:
@@ -199,6 +232,8 @@ class OrbBrain:
     def _system_prompt(self) -> str:
         now = self._clock().strftime("%A %d %B %Y, %H:%M")
         parts = [self.skills.strip(), f"Current local time: {now}."]
+        if self.hint:
+            parts.append(self.hint)
         if self.memory_note:
             parts.append(
                 "## Memory from earlier conversations (from the Obsidian vault)\n"

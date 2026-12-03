@@ -288,3 +288,81 @@ def test_tool_text_unwraps_jarvis_results():
     assert tool_text('{"ok": true, "result": {"saved": "x.md"}}') == '{"saved": "x.md"}'
     assert tool_text("plain words") == "plain words"
     assert tool_text('["not", "jarvis"]') == '["not", "jarvis"]'
+
+
+def test_brain_asks_jarvis_tool_finder_and_offers_those_tools():
+    class Finder:
+        def __init__(self):
+            self.calls = []
+
+        def tools(self):
+            names = ["tool_finder", "memory_recall", "jarvis_status"] + [
+                f"other_{i}" for i in range(30)
+            ]
+            return [
+                {
+                    "name": n,
+                    "description": "other things" if n.startswith("other") else n,
+                    "inputSchema": {"type": "object"},
+                }
+                for n in names
+            ]
+
+        def has(self, suffix):
+            return (
+                suffix
+                if suffix in {"tool_finder", "memory_offload", "memory_resume"}
+                else None
+            )
+
+        def call(self, name, args):
+            self.calls.append((name, args))
+            if name == "tool_finder":
+                return json.dumps(
+                    {
+                        "ok": True,
+                        "result": {
+                            "found": [
+                                {
+                                    "tool": "jarvis_status",
+                                    "example": "jarvis_status()",
+                                    "does": "version",
+                                }
+                            ]
+                        },
+                    }
+                )
+            return json.dumps({"ok": True, "result": {"version": "3.7.4"}})
+
+    box = Finder()
+    lm = FakeLmStudio(
+        [tool_call("jarvis_status", {}), {"content": "I'm on 3.7.4, sir."}]
+    )
+    brain = make_brain(lm, box)
+    reply = brain.ask("which version are you on")
+    assert reply.tools_used == ["jarvis_status"]
+    assert ("tool_finder", {"request": "which version are you on"}) in box.calls
+    first = lm.requests[0]
+    assert "jarvis_status" in [t["function"]["name"] for t in first["tools"]]
+    assert "Tools that fit this message" in first["messages"][0]["content"]
+    assert "jarvis_status()" in first["messages"][0]["content"]
+
+
+def test_toolbox_tells_jarvis_it_runs_inside_fcc(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "jarvis": {
+                        "command": "python",
+                        "args": ["server.py"],
+                        "env": {"A": "1"},
+                    }
+                }
+            }
+        )
+    )
+    box = McpToolbox.from_lmstudio([config])
+    spec = box._specs[0]
+    assert spec.env == {"A": "1", "JARVIS_DRIVER": "fcc"}

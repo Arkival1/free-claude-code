@@ -194,7 +194,7 @@ def test_it_works_an_owner_workflow_stage_by_stage_to_the_end(tmp_path):
     assert pilot.step() == 2.0  # stage 1: write the note, workflow_done passes
     assert jarvis.saved == {} and jarvis.stages == ["2 of 3: Brainstorm"]
     assert (
-        pilot.current["stage"] == "1 of 3: Plan"
+        pilot.current["stage"] == "next"  # moves on to the next stage's name
         and pilot.current["last_tool"] == "jarvis__workflow_done"
     )
     pilot.step()  # stage 2
@@ -416,3 +416,53 @@ def test_a_quiz_left_stale_by_a_restart_is_resumed_not_failed(tmp_path, monkeypa
     assert (
         "self-quiz resumed after a restart" in events and "stage failed" not in events
     )
+
+
+def test_a_long_answer_still_counts_and_a_full_memory_is_trimmed_and_retried(
+    tmp_path, monkeypatch
+):
+    jarvis = FakeJarvis()
+    original = jarvis.call
+
+    def call(name, args):
+        out = original(name, args)
+        if name.endswith("workflow_done") and json.loads(out)["result"].get("passed"):
+            data = json.loads(out)
+            data["result"]["so_far"] = [
+                "x" * 3000,
+                "y" * 3000,
+            ]  # longer than one tool result may be
+            return json.dumps(data)
+        return out
+
+    monkeypatch.setattr(jarvis, "call", call)
+    sent = []
+
+    def lm(request):
+        body = json.loads(request.content)
+        sent.append(len(body["messages"]))
+        if len(sent) == 1:
+            return ScriptedLM()(request)
+        if len(sent) == 2:
+            return httpx.Response(400, text="context length of 4096 exceeded")
+        return ScriptedLM()(request)
+
+    pilot, *_ = make(tmp_path, jarvis=jarvis, lm=lm)
+    pilot.work("run-1", "owner")
+    assert jarvis.stages == ["2 of 3: Brainstorm"]  # advanced despite the long answer
+    assert pilot.journal_tail(5)[-1]["event"] == "stage done"
+    assert sent == [
+        2,
+        4,
+        5,
+    ]  # the overflow (2nd call) was trimmed and retried, not fatal
+
+
+def test_too_long_wording():
+    from free_claude_code.application.orb.autopilot import _too_long
+
+    assert _too_long(
+        "The number of tokens to keep from the initial prompt is greater than the context length"
+    )
+    assert _too_long("n_ctx exceeded")
+    assert not _too_long("model crashed")

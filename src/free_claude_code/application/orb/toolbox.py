@@ -4,6 +4,7 @@ import json
 import re
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -174,6 +175,11 @@ class McpToolbox:
                     specs, skipped = load_server_specs(path)
                 except (OSError, ValueError) as exc:
                     return cls([], skipped=[f"Could not read {path}: {exc}"])
+                # Tell JARVIS it runs inside FCC (its autopilot), not in LM Studio's chat.
+                specs = [
+                    replace(s, env={**dict(s.env), "JARVIS_DRIVER": "fcc"})
+                    for s in specs
+                ]
                 return cls(specs, skipped=skipped)
         return cls([], skipped=["LM Studio mcp.json not found (no tools yet)"])
 
