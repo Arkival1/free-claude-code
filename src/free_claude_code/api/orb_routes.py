@@ -274,7 +274,14 @@ async def orb_chat(payload: OrbChatPayload, request: Request) -> dict[str, objec
         "tools_used": reply.tools_used,
         "compacted": reply.compacted,
         "model": reply.model,
+        "thinking": reply.thinking[-4000:],
     }
+
+
+@router.get("/orb/api/history")
+def orb_history(request: Request) -> dict[str, object]:
+    require_loopback_admin(request)
+    return orb_studio(request).chat_log()
 
 
 @router.post("/orb/api/new")

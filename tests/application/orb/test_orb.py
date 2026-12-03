@@ -15,7 +15,7 @@ from free_claude_code.application.orb import (
     OrbStudio,
     select_tools,
 )
-from free_claude_code.application.orb.brain import clean_reply
+from free_claude_code.application.orb.brain import clean_reply, thinking_of
 from free_claude_code.application.orb.studio import SpeechInbox, bundled_skills
 from free_claude_code.application.orb.toolbox import load_server_specs
 
@@ -54,8 +54,11 @@ class FakeLmStudio:
             )
         body = json.loads(request.content)
         self.requests.append(body)
-        answer = self.answers.pop(0) if self.answers else {"content": "ok"}
-        return httpx.Response(200, json={"choices": [{"message": answer}]})
+        answer = dict(self.answers.pop(0) if self.answers else {"content": "ok"})
+        finish = answer.pop("_finish", "stop")
+        return httpx.Response(
+            200, json={"choices": [{"message": answer, "finish_reason": finish}]}
+        )
 
     def client(self) -> httpx.Client:
         return httpx.Client(transport=httpx.MockTransport(self.handler))
@@ -240,10 +243,65 @@ def test_brain_explains_when_lmstudio_is_off(toolbox):
         skills="",
         model="qwen",
         http=httpx.Client(transport=httpx.MockTransport(refuse)),
+        starter=lambda: False,
     )
     brain.resumed = True
     with pytest.raises(RuntimeError, match="Open LM Studio"):
         brain.ask("hi")
+
+
+def test_brain_starts_lmstudio_server_once_when_it_is_off(toolbox):
+    lm = FakeLmStudio([{"content": "Online, sir."}])
+    state = {"up": False, "starts": 0}
+
+    def handler(request):
+        if not state["up"]:
+            raise httpx.ConnectError("refused")
+        return lm.handler(request)
+
+    def start():
+        state["starts"] += 1
+        state["up"] = True
+        return True
+
+    brain = OrbBrain(
+        base_url="http://127.0.0.1:1234/v1",
+        toolbox=toolbox,
+        skills="",
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+        starter=start,
+    )
+    brain.resumed = True
+    assert brain.ask("status?").text == "Online, sir."
+    assert state["starts"] == 1 and brain.model == "qwen3.5-4b"
+
+
+def test_brain_gives_think_room_and_keeps_a_chat_log(toolbox):
+    lm = FakeLmStudio(
+        [
+            {"content": "<think>hmm, the owner wants", "_finish": "length"},
+            {
+                "content": "Here it is.",
+                "reasoning_content": "They want a short answer.",
+            },
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    reply = brain.ask("explain")
+    assert reply.text == "Here it is." and reply.thinking == "They want a short answer."
+    assert [r["max_tokens"] for r in lm.requests] == [4000, 16000]
+    assert [(m["who"], m["text"]) for m in brain.log] == [
+        ("you", "explain"),
+        ("jarvis", "Here it is."),
+    ]
+    assert brain.log[0]["at"] == "20:15"
+
+
+def test_clean_reply_drops_an_unfinished_think():
+    assert clean_reply("<think>still going") == ""
+    assert thinking_of({"content": "<think>still going"}) == "still going"
+    assert thinking_of({"content": "plan</think>Answer"}) == "plan"
 
 
 def test_speech_inbox_returns_only_new_items():

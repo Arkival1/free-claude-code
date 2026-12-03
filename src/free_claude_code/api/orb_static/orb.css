@@ -4,7 +4,32 @@ html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 
   font-family: "Segoe UI", system-ui, sans-serif; color: #cfefff; }
 #core { position: fixed; left: 0; top: 0; width: 100%; height: 76vh; cursor: pointer; z-index: 1; }
 #core[hidden] { display: none; }
-#caption, #you, #ask, #corner, #panel { z-index: 2; }
+#caption, #you, #ask, #corner, #panel, #chat { z-index: 2; }
+#panel { z-index: 4; }
+#chat { position: fixed; right: 14px; top: 52px; bottom: 100px; width: min(400px, 42vw); display: flex; flex-direction: column;
+  background: rgba(3,14,26,.88); border: 1px solid rgba(63,208,255,.2); border-radius: 14px; font-size: 14px; }
+#chat[hidden] { display: none; }
+.chathead { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid rgba(63,208,255,.15); color: #e6f8ff; }
+.chathead .hint { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chathead button { background: rgba(4,20,34,.9); color: #cfefff; border: 1px solid rgba(63,208,255,.3); border-radius: 8px; padding: 2px 8px; cursor: pointer; font-size: 12px; }
+#log { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.msg { max-width: 92%; padding: 8px 11px; border-radius: 12px; white-space: pre-wrap; line-height: 1.4; overflow-wrap: anywhere; }
+.msg.you { align-self: flex-end; background: rgba(40,110,150,.35); color: #e6f8ff; }
+.msg.jarvis { align-self: flex-start; background: rgba(255,255,255,.05); border: 1px solid color-mix(in srgb, var(--glow) 25%, transparent); color: #e6f8ff; }
+.msg.note { align-self: center; color: #9fb6c6; font-size: 12px; background: none; }
+.msg.err { align-self: flex-start; color: #ffb3a0; border: 1px solid rgba(255,120,90,.4); }
+.msg .tools { margin-top: 5px; font-size: 11.5px; color: #9fb6c6; }
+.msg details { margin-bottom: 5px; font-size: 12px; color: #9fb6c6; }
+.msg details div { max-height: 180px; overflow-y: auto; margin-top: 4px; }
+.msg summary { cursor: pointer; }
+.msg time { display: block; font-size: 10.5px; color: #6f8a9c; margin-top: 3px; }
+@media (min-width: 761px) {
+  body.chatting #caption, body.chatting #you, body.chatting #ask { left: calc((100vw - min(400px, 42vw) - 28px) / 2); }
+  body.chatting #you { display: none; }
+  body.chatting #caption { width: min(560px, calc(100vw - min(400px, 42vw) - 60px)); }
+  body.chatting #ask { width: min(520px, calc(100vw - min(400px, 42vw) - 60px)); }
+}
+@media (max-width: 760px) { #chat { left: 10px; right: 10px; width: auto; top: auto; height: 42vh; bottom: 96px; } }
 .hint { color: #9fb6c6; font-size: 12px; }
 #orb { position: fixed; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 #caption { position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); width: min(760px, 90vw);

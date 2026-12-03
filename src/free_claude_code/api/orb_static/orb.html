@@ -29,7 +29,14 @@
     <div id="asks" aria-live="polite"></div>
     <div id="actBody" aria-live="polite"></div>
   </section>
+  <section id="chat" aria-label="Conversation">
+    <div class="chathead"><b>Chat</b><span id="chatModel" class="hint"></span>
+      <button id="chatNew" type="button" title="Save this chat to Obsidian memory and start fresh">New chat</button>
+      <button id="chatHide" type="button" title="Hide the chat">Hide</button></div>
+    <div id="log" aria-live="polite"></div>
+  </section>
   <div id="corner">
+    <button id="chatBtn" type="button" title="Show the chat">Chat</button>
     <span id="dot" title="LM Studio connection"></span>
     <button id="sitesBtn" type="button" title="Build websites">Sites</button>
     <button id="voiceToggle" type="button" title="Voice on/off">Voice on</button>

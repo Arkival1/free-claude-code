@@ -109,6 +109,14 @@ class OrbStudio:
                 )
             return self._brain
 
+    def chat_log(self) -> dict[str, Any]:
+        """The conversation so far, for the orb's chat panel (empty before the first talk)."""
+        brain = self._brain
+        return {
+            "log": list(brain.log) if brain else [],
+            "model": brain.model if brain else None,
+        }
+
     def ask(self, text: str) -> OrbReply:
         self.state = "thinking"
         self.activity.note("Thinking about: " + text[:80], "orb")

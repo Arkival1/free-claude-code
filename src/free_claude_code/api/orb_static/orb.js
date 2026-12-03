@@ -325,18 +325,51 @@
     return data;
   }
 
+  // ---------- chat panel: the whole conversation, like LM Studio's chat ----------
+  const log = $("log");
+  function bubble(who, text, extra = {}) {
+    const div = document.createElement("div"); div.className = "msg " + who;
+    if (extra.thinking) {
+      const d = document.createElement("details"), s = document.createElement("summary"), b = document.createElement("div");
+      s.textContent = "Thought"; b.textContent = extra.thinking; d.append(s, b); div.append(d);
+    }
+    const body = document.createElement("div"); body.textContent = text; div.append(body);
+    if (extra.tools && extra.tools.length) { const t = document.createElement("div"); t.className = "tools"; t.textContent = "Used: " + extra.tools.join(", "); div.append(t); }
+    if (extra.at) { const t = document.createElement("time"); t.textContent = extra.at; div.append(t); }
+    log.append(div); log.scrollTop = log.scrollHeight; return div;
+  }
+  function showChat(on) { $("chat").hidden = !on; $("chatBtn").hidden = on; document.body.classList.toggle("chatting", on); store.set("chatOpen", on); }
+  showChat(store.get("chatOpen", true));
+  $("chatHide").onclick = () => showChat(false);
+  $("chatBtn").onclick = () => showChat(true);
+  async function loadHistory() {
+    try {
+      const h = await api("/orb/api/history");
+      log.textContent = "";
+      for (const m of h.log || []) bubble(m.who, m.text, m);
+      if (!(h.log || []).length) bubble("note", "Talk or type here. JARVIS uses LM Studio's model and its tools (MCP).");
+      $("chatModel").textContent = h.model || "";
+    } catch { /* FCC still starting */ }
+  }
+  loadHistory();
+
   async function ask(text) {
     if (!text || busy) return;
     busy = true; if (synth) synth.cancel();
     you.textContent = text; caption.textContent = ""; setState("thinking");
+    bubble("you", text);
+    const wait = bubble("note", "Thinking...");
     try {
       const data = await api("/orb/api/chat", { text });
-      const extra = data.tools_used && data.tools_used.length ? `\n\n(used: ${data.tools_used.join(", ")})` : "";
-      if (data.compacted) $("info").textContent = "Older conversation saved to Obsidian memory.";
+      wait.remove();
+      if (data.compacted) { $("info").textContent = "Older conversation saved to Obsidian memory."; bubble("note", "Older part of this chat saved to Obsidian memory."); }
+      bubble("jarvis", data.reply, { tools: data.tools_used, thinking: data.thinking });
+      if (data.model) $("chatModel").textContent = data.model;
       setState("idle");
-      await typeOut(data.reply + extra);
+      await typeOut(data.reply);
       await speak(data.reply);
     } catch (err) {
+      wait.remove(); bubble("err", "Problem: " + err.message);
       setState("error"); caption.textContent = "Problem: " + err.message;
       setTimeout(() => state === "error" && setState("idle"), 4000);
     } finally { busy = false; }
@@ -415,7 +448,7 @@
           said = said.replace(/^(hey |ok |okay )?jarvis\b[,.!]?\s*/i, "") || "Hello";
         }
         // Show what was heard for a moment: click the orb or press Esc to cancel it.
-        you.textContent = `Heard: "${said}" (sending... click the orb or press Esc to cancel)`;
+        you.textContent = caption.textContent = `Heard: "${said}" (sending... click the orb or press Esc to cancel)`;
         pendingSend = setTimeout(() => { pendingSend = 0; ask(said); }, 1600);
       } catch (err) { setState("idle"); you.textContent = ""; caption.textContent = "Problem: " + err.message; }
     };
@@ -479,11 +512,18 @@
   $("rate").onchange = (e) => api("/orb/api/voice/settings", { speed: Number(e.target.value) }).catch(() => {});
   $("model").onchange = (e) => api("/orb/api/model", { model: e.target.value || null }).catch((err) => { $("info").textContent = err.message; });
   $("testVoice").onclick = () => speak("Good evening, sir. All systems are online.");
-  $("newChat").onclick = async () => {
+  async function newChat() {
+    if (busy) return;
     $("info").textContent = "Saving this conversation to Obsidian...";
-    try { const r = await api("/orb/api/new", {}); $("info").textContent = r.saved || "Started a new conversation."; you.textContent = ""; caption.textContent = ""; }
-    catch (err) { $("info").textContent = err.message; }
-  };
+    bubble("note", "Saving this chat to Obsidian memory...");
+    try {
+      const r = await api("/orb/api/new", {}); $("info").textContent = r.saved || "Started a new conversation.";
+      you.textContent = ""; caption.textContent = ""; log.textContent = "";
+      bubble("note", "New chat. " + (r.saved ? "The last one is saved in Obsidian." : ""));
+    } catch (err) { $("info").textContent = err.message; bubble("err", err.message); }
+  }
+  $("newChat").onclick = newChat;
+  $("chatNew").onclick = newChat;
   $("reloadTools").onclick = async () => { $("info").textContent = "Restarting tool servers..."; try { await api("/orb/api/tools/reload", {}); } catch (err) { $("info").textContent = err.message; } refreshStatus(); };
 
   // ---------- read-only advisor (off unless the owner turns it on) ----------

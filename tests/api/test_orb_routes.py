@@ -104,6 +104,7 @@ def test_orb_chat_models_and_memory_endpoints():
         "tools_used": ["memory_recall"],
         "compacted": False,
         "model": "m",
+        "thinking": "",
     }
     assert client.get("/orb/api/models").json()["models"][0]["id"] == "qwen3.5-4b"
     assert (
@@ -458,3 +459,15 @@ def test_jarvis_cannot_change_local_only_advisor_or_autopilot_settings(
         .status_code
         == 200
     )
+
+
+def test_orb_history_shows_the_chat_after_a_reload():
+    app, brain = app_with_fake_brain()
+    client = local_client(app)
+    assert client.get("/orb/api/history").json() == {"log": [], "model": None}
+    client.post("/orb/api/chat", json={"text": "hi"})
+    brain.log = [{"who": "you", "text": "hi"}, {"who": "jarvis", "text": "Hello"}]
+    shown = client.get("/orb/api/history").json()
+    assert [m["text"] for m in shown["log"]] == ["hi", "Hello"]
+    remote = TestClient(app, base_url="http://127.0.0.1", client=("10.0.0.9", 5000))
+    assert remote.get("/orb/api/history").status_code == 403

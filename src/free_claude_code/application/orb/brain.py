@@ -7,10 +7,13 @@ memory note, so the owner can keep talking indefinitely.
 
 import json
 import re
+import shutil
+import subprocess
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
@@ -22,6 +25,52 @@ _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 MAX_TOOL_ROUNDS = 8
 TOOL_RESULT_CHARS = 6000
 MEMORY_NOTE_CHARS = 3500
+LOG_KEEP = 200  # chat lines the orb window can show again after a reload
+THINK_TOKENS = 16_000  # room for a reply when Think used up the first try
+
+
+def lms_command() -> str | None:
+    """LM Studio's own command-line tool (installed with LM Studio)."""
+    found = shutil.which("lms")
+    if found:
+        return found
+    folder = Path.home() / ".lmstudio" / "bin"
+    for name in ("lms.exe", "lms"):
+        if (folder / name).is_file():
+            return str(folder / name)
+    return None
+
+
+def start_lmstudio() -> bool:
+    """Start LM Studio's local server, so the owner only has to open FCC."""
+    lms = lms_command()
+    if not lms:
+        return False
+    try:
+        subprocess.run(
+            [lms, "server", "start"],
+            capture_output=True,
+            timeout=90,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError, subprocess.SubprocessError:
+        return False
+    return True
+
+
+def thinking_of(message: Mapping[str, Any]) -> str:
+    """What the model thought before answering (LM Studio's Think), if anything."""
+    reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
+    if isinstance(reasoning, str) and reasoning.strip():
+        return reasoning.strip()
+    content = str(message.get("content") or "")
+    found = re.search(r"<think>(.*?)(?:</think>|$)", content, re.DOTALL | re.IGNORECASE)
+    if found:
+        return found.group(1).strip()
+    if "</think>" in content:
+        return content.split("</think>", 1)[0].strip()
+    return ""
 
 
 class Toolbox(Protocol):
@@ -38,12 +87,15 @@ class OrbReply:
     tools_used: list[str] = field(default_factory=list)
     compacted: bool = False
     model: str = ""
+    thinking: str = ""
 
 
 def clean_reply(text: str) -> str:
     text = _THINK.sub("", text or "")
     if "</think>" in text:  # opening tag was in the prompt template
         text = text.split("</think>", 1)[1]
+    if "<think>" in text.lower():  # cut off while still thinking: no answer yet
+        text = text[: text.lower().index("<think>")]
     return text.strip()
 
 
@@ -78,10 +130,11 @@ class OrbBrain:
         skills: str,
         model: str | None = None,
         context_tokens: int = 50_000,
-        reply_tokens: int = 1500,
+        reply_tokens: int = 4000,
         tool_limit: int = 14,
         http: httpx.Client | None = None,
         clock: Callable[[], datetime] = datetime.now,
+        starter: Callable[[], bool] = start_lmstudio,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.toolbox = toolbox
@@ -91,6 +144,8 @@ class OrbBrain:
         self.reply_tokens = reply_tokens
         self.tool_limit = tool_limit
         self.history: list[dict[str, Any]] = []
+        # What the orb's chat panel shows (kept apart from what the model sees).
+        self.log: list[dict[str, Any]] = []
         self.memory_note = ""
         self.hint = ""  # this turn's best tools (from JARVIS's tool_finder)
         self.resumed = False
@@ -100,14 +155,28 @@ class OrbBrain:
         self.on_tool: Callable[[str], None] | None = None
         self._http = http or httpx.Client(timeout=httpx.Timeout(600.0, connect=5.0))
         self._clock = clock
+        self._starter = starter
+        self._started_server = False
         self._lock = threading.Lock()
+
+    def _reach(self, send: Callable[[], httpx.Response]) -> httpx.Response:
+        """Send a request to LM Studio, starting its server once if it is not running."""
+        try:
+            return send()
+        except httpx.ConnectError:
+            if self._started_server or not self._starter():
+                raise
+            self._started_server = True
+            return send()
 
     # ---------- model discovery ----------
     def list_models(self) -> list[dict[str, Any]]:
         """Models LM Studio offers; loaded ones first when the native API says so."""
         root = self.base_url.removesuffix("/v1")
         try:
-            response = self._http.get(f"{root}/api/v0/models", timeout=5.0)
+            response = self._reach(
+                lambda: self._http.get(f"{root}/api/v0/models", timeout=5.0)
+            )
             response.raise_for_status()
             data = response.json().get("data", [])
             models = [
@@ -121,7 +190,9 @@ class OrbBrain:
                 return sorted(models, key=lambda m: not m["loaded"])
         except httpx.HTTPError, ValueError, KeyError:
             pass
-        response = self._http.get(f"{self.base_url}/models", timeout=5.0)
+        response = self._reach(
+            lambda: self._http.get(f"{self.base_url}/models", timeout=5.0)
+        )
         response.raise_for_status()
         return [
             {"id": m["id"], "loaded": False}
@@ -142,7 +213,14 @@ class OrbBrain:
     # ---------- conversation ----------
     def ask(self, text: str) -> OrbReply:
         with self._lock:
-            model = self.current_model()
+            try:
+                model = self.current_model()
+            except httpx.HTTPError as exc:
+                raise RuntimeError(
+                    f"Could not reach LM Studio at {self.base_url}: {exc}. "
+                    "Open LM Studio and start its local server."
+                ) from exc
+            self._note_log({"who": "you", "text": text})
             if not self.resumed:
                 self.resumed = True
                 self._resume(text)
@@ -163,6 +241,7 @@ class OrbBrain:
                 offered.append(ASK_ADVISOR_TOOL)
             for _ in range(MAX_TOOL_ROUNDS):
                 message = self._complete(self._messages(), offered)
+                reply.thinking = thinking_of(message) or reply.thinking
                 calls = message.get("tool_calls") or []
                 if not calls:
                     reply.text = clean_reply(message.get("content") or "")
@@ -184,7 +263,20 @@ class OrbBrain:
                     "Done." if reply.tools_used else "I have no answer for that."
                 )
             self.history.append({"role": "assistant", "content": reply.text})
+            self._note_log(
+                {
+                    "who": "jarvis",
+                    "text": reply.text,
+                    "tools": list(reply.tools_used),
+                    "thinking": reply.thinking[-4000:],
+                }
+            )
             return reply
+
+    def _note_log(self, line: dict[str, Any]) -> None:
+        line["at"] = self._clock().strftime("%H:%M")
+        self.log.append(line)
+        del self.log[:-LOG_KEEP]
 
     def _fitting_tools(self, text: str) -> list[str]:
         """Ask JARVIS's tool_finder which tools fit this message, so a small model uses them
@@ -221,6 +313,7 @@ class OrbBrain:
                 saved = self._offload(summary)
                 self._remember(summary)
             self.history.clear()
+            self.log.clear()
             return saved
 
     def resume(self, topic: str = "") -> str:
@@ -257,8 +350,24 @@ class OrbBrain:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
+        message, finish = self._post(body)
+        # With Think on, a long think can use up the whole reply before any answer.
+        # Give it room once more instead of answering "I have no answer".
+        if (
+            finish == "length"
+            and not clean_reply(message.get("content") or "")
+            and not message.get("tool_calls")
+            and body["max_tokens"] < THINK_TOKENS
+        ):
+            body["max_tokens"] = THINK_TOKENS
+            message, _ = self._post(body)
+        return message
+
+    def _post(self, body: dict[str, Any]) -> tuple[dict[str, Any], str]:
         try:
-            response = self._http.post(f"{self.base_url}/chat/completions", json=body)
+            response = self._reach(
+                lambda: self._http.post(f"{self.base_url}/chat/completions", json=body)
+            )
         except httpx.HTTPError as exc:
             raise RuntimeError(
                 f"Could not reach LM Studio at {self.base_url}: {exc}. "
@@ -270,7 +379,8 @@ class OrbBrain:
             )
         choices = response.json().get("choices") or [{}]
         message = choices[0].get("message") or {}
-        return message if isinstance(message, dict) else {}
+        finish = str(choices[0].get("finish_reason") or "")
+        return (message if isinstance(message, dict) else {}), finish
 
     def _run_call(self, call: Mapping[str, Any], reply: OrbReply) -> dict[str, Any]:
         function = call.get("function") or {}
