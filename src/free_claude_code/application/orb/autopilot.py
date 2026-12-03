@@ -2,7 +2,7 @@
 
 * Workflows the owner starts (in LM Studio or the orb) are worked on straight away,
   one stage at a time, until they finish. No stops for approval.
-* Studying on its own happens while the PC is idle (15 minutes, plugged in) or in
+* Studying on its own happens while the PC is idle (5 minutes, plugged in) or in
   the hours the owner set, and pauses the moment the owner is back.
 * It never loses track: where each workflow is lives in JARVIS (workflow_next), and
   everything the autopilot does is written to a journal. After a crash or restart it
@@ -84,7 +84,7 @@ def allowed_alone(name: str, use_apps: bool = True) -> bool:
 DEFAULTS: dict[str, Any] = {
     "enabled": True,  # work on workflows by itself
     "study": True,  # study on its own while the PC is idle
-    "idle_minutes": 15,
+    "idle_minutes": 5,
     "study_hours": "",  # e.g. "01:00-06:00"; empty = whenever the PC is idle
     "keep_going_while_used": False,  # study even while the owner uses the PC
     "plugged_in_only": True,

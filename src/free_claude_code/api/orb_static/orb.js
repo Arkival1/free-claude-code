@@ -617,7 +617,7 @@
       const active = document.activeElement;
       if (active !== $("idleMin") && active !== $("studyHours")) {
         $("pilotOn").checked = !!s.enabled; $("studyOn").checked = !!s.study; $("keepGoing").checked = !!s.keep_going_while_used;
-        $("plugged").checked = !!s.plugged_in_only; $("useApps").checked = s.use_apps !== false; $("idleMin").value = s.idle_minutes ?? 15; $("studyHours").value = s.study_hours || "";
+        $("plugged").checked = !!s.plugged_in_only; $("useApps").checked = s.use_apps !== false; $("idleMin").value = s.idle_minutes ?? 5; $("studyHours").value = s.study_hours || "";
       }
     } catch { /* FCC restarting */ }
     setTimeout(pollPilot, 4000);
@@ -626,7 +626,7 @@
   $("awayOk").onclick = () => api("/orb/api/autopilot/summary/dismiss", {}).then(() => { $("away").hidden = true; }).catch(() => {});
   const savePilot = () => api("/orb/api/autopilot", {
     enabled: $("pilotOn").checked, study: $("studyOn").checked, keep_going_while_used: $("keepGoing").checked,
-    plugged_in_only: $("plugged").checked, use_apps: $("useApps").checked, idle_minutes: Number($("idleMin").value) || 15, study_hours: $("studyHours").value.trim(),
+    plugged_in_only: $("plugged").checked, use_apps: $("useApps").checked, idle_minutes: Number($("idleMin").value) || 5, study_hours: $("studyHours").value.trim(),
   }).catch((err) => { $("info").textContent = err.message; });
   for (const id of ["pilotOn", "studyOn", "keepGoing", "plugged", "useApps", "idleMin", "studyHours"]) $(id).onchange = savePilot;
   pollPilot();
