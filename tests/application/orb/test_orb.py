@@ -424,3 +424,26 @@ def test_toolbox_tells_jarvis_it_runs_inside_fcc(tmp_path):
     box = McpToolbox.from_lmstudio([config])
     spec = box._specs[0]
     assert spec.env == {"A": "1", "JARVIS_DRIVER": "fcc"}
+
+
+def test_brain_lists_every_tool_and_can_load_one_it_was_not_shown(toolbox):
+    lm = FakeLmStudio(
+        [
+            tool_call("load_tools", {"names": ["weather_lookup", "nope"]}),
+            tool_call("weather_lookup", {"city": "Leeds"}, call_id="c2"),
+            {"content": "Sunny in Leeds, sir."},
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    reply = brain.ask("hello there")
+    first, second = lm.requests[0], lm.requests[1]
+    system = first["messages"][0]["content"]
+    assert "All your tools (4 in total)" in system and "weather_lookup" in system
+    offered = lambda body: {t["function"]["name"] for t in body["tools"]}  # noqa: E731
+    assert "weather_lookup" not in offered(first) and "load_tools" in offered(first)
+    assert "weather_lookup" in offered(second)
+    loaded = second["messages"][-1]["content"]
+    assert "weather_lookup" in loaded and "No tool called: nope" in loaded
+    assert reply.text == "Sunny in Leeds, sir."
+    assert reply.tools_used == ["load_tools", "weather_lookup"]

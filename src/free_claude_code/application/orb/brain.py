@@ -25,6 +25,29 @@ _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 MAX_TOOL_ROUNDS = 8
 TOOL_RESULT_CHARS = 6000
 MEMORY_NOTE_CHARS = 3500
+LOAD_TOOLS_NAME = "load_tools"
+LOAD_TOOLS_MAX = 6  # tools one load_tools call may add
+LOAD_TOOLS_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": LOAD_TOOLS_NAME,
+        "description": (
+            "Get any of your other tools by name (see 'All your tools' in your instructions). "
+            "After this call you can use them straight away."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "names": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": 'Tool names, e.g. ["desktop_screenshot"]',
+                }
+            },
+            "required": ["names"],
+        },
+    },
+}
 LOG_KEEP = 200  # chat lines the orb window can show again after a reload
 THINK_TOKENS = 16_000  # room for a reply when Think used up the first try
 
@@ -148,6 +171,8 @@ class OrbBrain:
         self.log: list[dict[str, Any]] = []
         self.memory_note = ""
         self.hint = ""  # this turn's best tools (from JARVIS's tool_finder)
+        self.tool_index = ""  # every tool name, so the model knows all it has
+        self._offered: list[dict[str, Any]] = []
         self.resumed = False
         # Set by the studio when the owner turns the read-only API advisor on.
         self.advise_fn: Callable[[str], str] | None = None
@@ -239,6 +264,9 @@ class OrbBrain:
             ]
             if self.advise_fn is not None:
                 offered.append(ASK_ADVISOR_TOOL)
+            offered.append(LOAD_TOOLS_TOOL)
+            self._offered = offered  # load_tools adds to this list during the turn
+            self.tool_index = self._index(len(offered) - 1)
             for _ in range(MAX_TOOL_ROUNDS):
                 message = self._complete(self._messages(), offered)
                 reply.thinking = thinking_of(message) or reply.thinking
@@ -324,7 +352,10 @@ class OrbBrain:
     # ---------- internals ----------
     def _system_prompt(self) -> str:
         now = self._clock().strftime("%A %d %B %Y, %H:%M")
-        parts = [self.skills.strip(), f"Current local time: {now}."]
+        parts = [self.skills.strip()]
+        if self.tool_index:
+            parts.append(self.tool_index)
+        parts.append(f"Current local time: {now}.")
         if self.hint:
             parts.append(self.hint)
         if self.memory_note:
@@ -392,6 +423,8 @@ class OrbBrain:
                 raise ValueError("arguments must be an object")
             if name == ADVISOR_TOOL_NAME:
                 result = self._ask_advisor(arguments)
+            elif name == LOAD_TOOLS_NAME:
+                result = self._load_tools(arguments.get("names"))
             else:
                 result = self.toolbox.call(name, arguments)
         except ValueError as exc:
@@ -406,6 +439,45 @@ class OrbBrain:
             "tool_call_id": str(call.get("id") or name),
             "content": result,
         }
+
+    def _index(self, shown: int) -> str:
+        """Every tool's name (cheap: about 5 tokens each). Full descriptions are sent only
+        for the tools that fit this message; load_tools fetches any of the others."""
+        names = sorted(str(t.get("name", "")) for t in self.toolbox.tools())
+        if not names:
+            return ""
+        return (
+            f"## All your tools ({len(names)} in total)\n"
+            f"Full details are attached for the {shown} that fit this message. To use any "
+            "other one, call load_tools with its name first, then call it.\n"
+            + ", ".join(names)
+        )
+
+    def _load_tools(self, names: Any) -> str:
+        if isinstance(names, str):
+            names = [names]
+        if not isinstance(names, list) or not names:
+            return 'ERROR: give names as a list, e.g. ["desktop_screenshot"].'
+        tools = {str(t.get("name", "")): t for t in self.toolbox.tools()}
+        have = {o["function"]["name"] for o in self._offered}
+        added, missing = [], []
+        for raw in names[:LOAD_TOOLS_MAX]:
+            name = str(raw).strip()
+            tool = tools.get(name) or next(
+                (t for n, t in tools.items() if n.endswith(name)), None
+            )
+            if tool is None:
+                missing.append(name)
+                continue
+            full = str(tool.get("name"))
+            if full not in have:
+                self._offered.append(openai_tool(tool))
+                have.add(full)
+            added.append(f"{full}: {str(tool.get('description') or '')[:300]}")
+        lines = ["Ready to use now:", *added] if added else []
+        if missing:
+            lines.append("No tool called: " + ", ".join(missing))
+        return "\n".join(lines)
 
     def _ask_advisor(self, arguments: Mapping[str, Any]) -> str:
         advise = self.advise_fn
