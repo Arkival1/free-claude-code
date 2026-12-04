@@ -755,3 +755,33 @@ def test_light_research_with_test_gets_time_to_wait_for_its_score(toolbox):
         brain.effort["seconds"] == 600
         and brain.effort["step"] == EFFORT["simple"]["step"]
     )
+
+
+def test_a_tool_call_written_as_text_is_still_run(toolbox):
+    from free_claude_code.application.orb.brain import text_tool_calls
+
+    # Qwen sometimes writes the call inside its thinking instead of making it.
+    lm = FakeLmStudio(
+        [
+            {
+                "content": "",
+                "reasoning_content": "Step 4 now\n<tool_call>\n<function=weather_lookup>\n"
+                "<parameter=city>\nLeeds\n</parameter>\n</function>\n</tool_call>",
+            },
+            {"content": "It is sunny in Leeds."},
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    reply = brain.ask("weather in Leeds?")
+    assert reply.text == "It is sunny in Leeds."
+    assert reply.tools_used == ["weather_lookup"]
+    assert "Sunny in Leeds" in json.dumps(lm.requests[1]["messages"])
+    # JSON form too; made-up tool names are ignored.
+    known = {"weather_lookup"}
+    found = text_tool_calls(
+        '<tool_call>{"name": "weather_lookup", "arguments": {"city": "York"}}</tool_call>'
+        "<tool_call><function=format_disk></function></tool_call>",
+        known,
+    )
+    assert [json.loads(c["function"]["arguments"]) for c in found] == [{"city": "York"}]

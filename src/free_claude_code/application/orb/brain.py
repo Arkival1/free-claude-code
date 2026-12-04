@@ -97,6 +97,55 @@ def thinking_of(message: Mapping[str, Any]) -> str:
     return ""
 
 
+_TEXT_CALL = re.compile(
+    r"<tool_call>(.*?)(?:</tool_call>|$)", re.DOTALL | re.IGNORECASE
+)
+_XML_FUNCTION = re.compile(r"<function=([\w.-]+)>(.*?)(?:</function>|$)", re.DOTALL)
+_XML_PARAM = re.compile(
+    r"<parameter=([\w.-]+)>\s*(.*?)\s*(?:</parameter>|(?=<parameter=)|$)", re.DOTALL
+)
+
+
+def _param_value(raw: str) -> Any:
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return raw
+
+
+def text_tool_calls(text: str, known: set[str]) -> list[dict[str, Any]]:
+    """Tool calls a small model wrote as text instead of making them (Qwen's
+    <tool_call><function=name><parameter=k>v</parameter></function></tool_call>, or
+    <tool_call>{"name": ..., "arguments": {...}}</tool_call>). Only tools that exist count."""
+    calls: list[dict[str, Any]] = []
+    for block in _TEXT_CALL.findall(text or ""):
+        found: list[tuple[str, dict[str, Any]]] = []
+        for name, body in _XML_FUNCTION.findall(block):
+            found.append(
+                (name, {k: _param_value(v) for k, v in _XML_PARAM.findall(body)})
+            )
+        if not found:
+            try:
+                data = json.loads(block.strip())
+            except ValueError:
+                data = None
+            if isinstance(data, dict) and isinstance(data.get("name"), str):
+                args = data.get("arguments") or data.get("parameters") or {}
+                if isinstance(args, str):
+                    args = _param_value(args)
+                found.append((data["name"], args if isinstance(args, dict) else {}))
+        for name, args in found:
+            if name in known:
+                calls.append(
+                    {
+                        "id": f"text_call_{len(calls)}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(args)},
+                    }
+                )
+    return calls
+
+
 class Toolbox(Protocol):
     def tools(self) -> list[dict[str, Any]]: ...
 
@@ -525,6 +574,13 @@ class OrbBrain:
                 message = self._complete(self._messages(), offered)
                 reply.thinking = thinking_of(message) or reply.thinking
                 calls = message.get("tool_calls") or []
+                if not calls:  # written as text (often inside Think) instead of called?
+                    calls = text_tool_calls(
+                        f"{message.get('content') or ''}\n{thinking_of(message)}",
+                        self._known_tools(),
+                    )
+                    if calls:
+                        message = {**message, "content": ""}
                 if not calls:
                     reply.text = clean_reply(message.get("content") or "")
                     break
@@ -816,6 +872,13 @@ class OrbBrain:
             "tool_call_id": str(call.get("id") or name),
             "content": result,
         }
+
+    def _known_tools(self) -> set[str]:
+        names = {str(t.get("name", "")) for t in self.toolbox.tools()}
+        names.update(
+            str((t.get("function") or {}).get("name", "")) for t in self._offered
+        )
+        return names - {""}
 
     def _call_tool(self, name: str, arguments: Mapping[str, Any]) -> str:
         rich = getattr(self.toolbox, "call_rich", None)
