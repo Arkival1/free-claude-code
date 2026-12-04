@@ -374,6 +374,18 @@ class OrbResearchSettingsPayload(BaseModel):
     local_first: bool | None = None
 
 
+@router.post("/orb/api/library/open")
+async def orb_open_library(request: Request) -> dict[str, object]:
+    """Open the JARVIS Library (his own browser shows it; the address is returned as well)."""
+    require_owner(request)
+    try:
+        return await asyncio.to_thread(orb_studio(request).open_library)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:300]) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)[:300]) from exc
+
+
 @router.get("/orb/api/research_settings")
 async def orb_research_settings(request: Request) -> dict[str, object]:
     require_loopback_admin(request)

@@ -885,6 +885,14 @@
   drawHelpers(); drawApis(); setInterval(drawApis, 5000);
 
   $("sitesBtn").onclick = () => window.open("/orb/sites", "_blank");
+  $("libraryBtn").onclick = async () => {
+    caption.textContent = "Opening the JARVIS Library...";
+    try {
+      const r = await api("/orb/api/library/open", {});
+      if (r.browser && r.address) window.open(r.address, "_blank");   // his own browser could not start
+      caption.textContent = r.browser ? "The Library opened in this browser." : "The Library is open in JARVIS's browser.";
+    } catch (e) { caption.textContent = "Library: " + e.message; }
+  };
   paintVoiceToggle(); refreshStatus(); setInterval(refreshStatus, 15000); pollInbox();
   caption.textContent = "Click the orb and speak, or type below.";
 })();

@@ -592,3 +592,35 @@ def test_research_settings_are_read_freely_but_only_the_owner_changes_them():
         owner.post("/orb/api/research_settings", json={"pass_mark": 0}).status_code
         == 422
     )
+
+
+def test_the_library_button_asks_jarvis_to_open_his_library():
+    import json as _json
+
+    app, brain = app_with_fake_brain()
+    calls = []
+
+    class Box(NoTools):
+        def has(self, suffix):
+            return "library_open" if suffix == "library_open" else None
+
+        def call(self, name, arguments):
+            calls.append(name)
+            return _json.dumps(
+                {
+                    "ok": True,
+                    "result": {
+                        "opened": "the JARVIS Library",
+                        "address": "http://127.0.0.1:8790/#key=k",
+                    },
+                }
+            )
+
+    brain.toolbox = Box()
+    assert (
+        local_client(app, owner=False).post("/orb/api/library/open").status_code == 403
+    )
+    out = local_client(app).post("/orb/api/library/open").json()
+    assert out["opened"] == "the JARVIS Library" and calls == ["library_open"]
+    brain.toolbox = NoTools()
+    assert local_client(app).post("/orb/api/library/open").status_code == 503

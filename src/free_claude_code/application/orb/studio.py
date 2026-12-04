@@ -314,22 +314,34 @@ class OrbStudio:
             "results": dict(self.addon_results),
         }
 
-    def research_settings(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Read (or change) JARVIS's research settings: questions and tests per research, pass mark..."""
+    def _jarvis(self, name: str, args: dict[str, Any] | None, missing: str) -> Any:
+        """Run one JARVIS tool and return its result (JARVIS answers {"ok", "result"})."""
         import json
 
         toolbox = self.brain().toolbox
-        tool = toolbox.has("research_settings")
+        tool = toolbox.has(name)
         if not tool:
-            raise RuntimeError("Update JARVIS to 3.9.1 for research settings.")
-        raw = toolbox.call(tool, dict(values or {}))
+            raise RuntimeError(missing)
+        raw = toolbox.call(tool, dict(args or {}))
         try:
             data = json.loads(raw)
         except ValueError as exc:
             raise RuntimeError(raw[:300]) from exc
         if not data.get("ok"):
-            raise ValueError(str(data.get("error") or "JARVIS refused the settings"))
+            raise ValueError(str(data.get("error") or f"JARVIS could not do {name}"))
         return data["result"]
+
+    def research_settings(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Read (or change) JARVIS's research settings: questions and tests per research, pass mark..."""
+        return self._jarvis(
+            "research_settings", values, "Update JARVIS to 3.9.1 for research settings."
+        )
+
+    def open_library(self) -> dict[str, Any]:
+        """The JARVIS Library page, opened in JARVIS's own browser (its address comes back too)."""
+        return self._jarvis(
+            "library_open", {}, "Update JARVIS to 3.10 for the JARVIS Library."
+        )
 
     def reload_tools(self) -> None:
         brain = self.brain()
