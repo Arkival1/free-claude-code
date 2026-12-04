@@ -342,6 +342,42 @@ def orb_addon_remove(payload: OrbAddonPayload, request: Request) -> dict[str, ob
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class OrbResearchSettingsPayload(BaseModel):
+    light_questions: int | None = Field(default=None, ge=0, le=30)
+    light_tests: int | None = Field(default=None, ge=0, le=30)
+    normal_questions: int | None = Field(default=None, ge=0, le=100)
+    normal_tests: int | None = Field(default=None, ge=0, le=100)
+    deep_questions: int | None = Field(default=None, ge=0, le=300)
+    deep_tests: int | None = Field(default=None, ge=0, le=300)
+    pass_mark: int | None = Field(default=None, ge=1, le=100)
+    light_level: str | None = Field(default=None, pattern="^(low|medium|high)$")
+    local_first: bool | None = None
+
+
+@router.get("/orb/api/research_settings")
+async def orb_research_settings(request: Request) -> dict[str, object]:
+    require_loopback_admin(request)
+    try:
+        return await asyncio.to_thread(orb_studio(request).research_settings)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)[:300]) from exc
+
+
+@router.post("/orb/api/research_settings")
+async def orb_set_research_settings(
+    payload: OrbResearchSettingsPayload, request: Request
+) -> dict[str, object]:
+    """Questions and tests per kind of research, pass mark... Only the owner's orb window changes them."""
+    require_owner(request)
+    values = payload.model_dump(exclude_none=True)
+    try:
+        return await asyncio.to_thread(orb_studio(request).research_settings, values)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:300]) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)[:300]) from exc
+
+
 @router.post("/orb/api/stop")
 def orb_stop(request: Request) -> dict[str, object]:
     """Stop button: JARVIS finishes the step he is on and answers with what he has."""

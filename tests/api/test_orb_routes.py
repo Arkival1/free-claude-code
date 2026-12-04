@@ -551,3 +551,37 @@ def test_add_from_link_checks_freely_but_only_the_owner_installs():
         done == ["p1"]
         and owner.get("/orb/api/addons").json()["results"]["p1"]["status"] == "done"
     )
+
+
+def test_research_settings_are_read_freely_but_only_the_owner_changes_them():
+    import json as _json
+
+    app, brain = app_with_fake_brain()
+    saved = {"normal_questions": 15, "normal_tests": 15, "pass_mark": 75}
+
+    class Box(NoTools):
+        def has(self, suffix):
+            return "research_settings" if suffix == "research_settings" else None
+
+        def call(self, name, arguments):
+            saved.update(arguments)
+            return _json.dumps({"ok": True, "result": dict(saved)})
+
+    brain.toolbox = Box()
+    jarvis = local_client(app, owner=False)
+    assert jarvis.get("/orb/api/research_settings").json()["normal_questions"] == 15
+    assert (
+        jarvis.post(
+            "/orb/api/research_settings", json={"normal_questions": 20}
+        ).status_code
+        == 403
+    )
+    owner = local_client(app)
+    out = owner.post(
+        "/orb/api/research_settings", json={"normal_questions": 20, "pass_mark": 80}
+    ).json()
+    assert out["normal_questions"] == 20 and out["pass_mark"] == 80
+    assert (
+        owner.post("/orb/api/research_settings", json={"pass_mark": 0}).status_code
+        == 422
+    )

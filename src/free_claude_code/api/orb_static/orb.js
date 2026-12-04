@@ -536,7 +536,7 @@
   $("voiceToggle").onclick = () => { voiceOn = !voiceOn; store.set("voiceOn", voiceOn); if (!voiceOn) stopSpeaking(); paintVoiceToggle(); };
   $("gear").onclick = async () => {
     const p = $("panel"); p.hidden = !p.hidden; if (p.hidden) return;
-    await refreshVoice(false); await refreshEars(false); fillVoices(); $("rate").value = store.get("rate", 1.0); refreshStatus();
+    await refreshVoice(false); await refreshEars(false); fillVoices(); $("rate").value = store.get("rate", 1.0); refreshStatus(); loadResearchSettings();
     try {
       const m = await api("/orb/api/models"), sel = $("model");
       sel.innerHTML = '<option value="">(loaded model)</option>';
@@ -743,6 +743,25 @@
       card.append(row); box.append(card);
     }
   }
+  // ---------- research settings: questions and tests per kind of research (saved in JARVIS) ----------
+  const RS = { rsLightQ: "light_questions", rsLightT: "light_tests", rsNormalQ: "normal_questions", rsNormalT: "normal_tests",
+    rsDeepQ: "deep_questions", rsDeepT: "deep_tests", rsPass: "pass_mark" };
+  async function loadResearchSettings() {
+    try {
+      const s = await api("/orb/api/research_settings");
+      for (const [id, key] of Object.entries(RS)) $(id).value = s[key];
+      $("rsLevel").value = s.light_level || "high"; $("rsLocal").checked = s.local_first !== false;
+      $("rsInfo").textContent = "";
+    } catch (e) { $("rsInfo").textContent = e.message; }
+  }
+  $("rsSave").onclick = async () => {
+    const body = { light_level: $("rsLevel").value, local_first: $("rsLocal").checked };
+    for (const [id, key] of Object.entries(RS)) if ($(id).value !== "") body[key] = Number($(id).value);
+    try { const s = await api("/orb/api/research_settings", body); $("rsInfo").textContent = "Saved. " + (s.summary || ""); }
+    catch (e) { $("rsInfo").textContent = "Problem: " + e.message; }
+  };
+  loadResearchSettings();
+
   // ---------- Add from link: tools and knowledge (nothing installs until the owner presses Install) ----------
   const mk = (tag, text, cls) => el(tag, cls, text);   // text first, class second
   const KINDS = { mcp: "Tools (MCP server)", knowledge: "Knowledge archive", skills: "Skill pack", dataset: "Dataset",

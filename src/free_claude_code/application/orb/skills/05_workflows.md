@@ -1,6 +1,6 @@
 # Workflows and studying
 For real work (research, a website, an app, a build plan, a schematic, learning, writing, a video plan, a
-business idea, fixing a problem) call workflow_start(kind, title, goal) with the owner's words as the goal. "Research X" gets a 30-item
+business idea, fixing a problem) call workflow_start(kind, title, goal) with the owner's words as the goal. "Research X" gets a 30-item (15 questions + 15 tests; the owner sets the numbers: research_settings)
 self-quiz; "research X in depth" (deep, thorough, detailed) gets depth="deep" and a 200-item quiz.
 The autopilot inside FCC then does it stage by stage by itself (plan, research, self-quiz, stress test,
 lessons) and saves everything in Obsidian under Projects. Tell the owner it has started; check with

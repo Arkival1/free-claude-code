@@ -249,6 +249,23 @@ class OrbStudio:
             "results": dict(self.addon_results),
         }
 
+    def research_settings(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Read (or change) JARVIS's research settings: questions and tests per research, pass mark..."""
+        import json
+
+        toolbox = self.brain().toolbox
+        tool = toolbox.has("research_settings")
+        if not tool:
+            raise RuntimeError("Update JARVIS to 3.9.1 for research settings.")
+        raw = toolbox.call(tool, dict(values or {}))
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            raise RuntimeError(raw[:300]) from exc
+        if not data.get("ok"):
+            raise ValueError(str(data.get("error") or "JARVIS refused the settings"))
+        return data["result"]
+
     def reload_tools(self) -> None:
         brain = self.brain()
         reload = getattr(brain.toolbox, "reload", None)

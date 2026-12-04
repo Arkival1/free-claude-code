@@ -74,6 +74,18 @@
       <small>Each use asks you first unless you tick "always". Keys stay on this PC.</small>
       <div id="apiList"></div>
     </fieldset>
+    <fieldset id="researchSettings">
+      <legend>Research quizzes (your numbers)</legend>
+      <div class="grid3"><span></span><b>Questions</b><b>Tests</b>
+        <span>Light research with test</span><input id="rsLightQ" type="number" min="0" max="30"><input id="rsLightT" type="number" min="0" max="30">
+        <span>Research</span><input id="rsNormalQ" type="number" min="0" max="100"><input id="rsNormalT" type="number" min="0" max="100">
+        <span>Research in depth</span><input id="rsDeepQ" type="number" min="0" max="300"><input id="rsDeepT" type="number" min="0" max="300">
+      </div>
+      <label>Pass mark <input id="rsPass" type="number" min="1" max="100"></label>
+      <label>Plain light research looks <select id="rsLevel"><option value="low">low (1 search)</option><option value="medium">medium (2 searches)</option><option value="high">high (3 searches)</option></select></label>
+      <label class="check"><input id="rsLocal" type="checkbox"> Search my own documents first (Knowledge, offline packs, notes)</label>
+      <div class="row"><button id="rsSave" type="button">Save</button><span id="rsInfo" class="hint"></span></div>
+    </fieldset>
     <fieldset id="addonSettings">
       <legend>Add from link: tools and knowledge</legend>
       <div class="hint">Paste a GitHub, Hugging Face dataset, npm or PyPI link. Nothing installs until you press Install.</div>
