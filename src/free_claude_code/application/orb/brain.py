@@ -200,7 +200,8 @@ _SIMPLE_WORDS = re.compile(
 SEARCH_WORDS = ("search", "light_research", "research_learn")
 # "light research with test": searches, then a self-check job of 5 questions + 5 tests (a few minutes).
 CHECKED = re.compile(
-    r"\b(with (a )?(self[- ]?)?tests?|checked|self[- ]?check|quiz)\b", re.I
+    r"\b(with (a )?(self[- ]?)?tests?|checked|self[- ]?check|quiz|(the |a )?score)\b",
+    re.I,
 )
 CHECKED_SECONDS = 600
 DECIDE_NOW = (
@@ -407,6 +408,7 @@ class OrbBrain:
         self.hint = ""  # this turn's best tools (from JARVIS's tool_finder)
         self.tool_index = ""  # every tool name, so the model knows all it has
         self._offered: list[dict[str, Any]] = []
+        self._wants_check = False
         self.resumed = False
         # Set by the studio when the owner turns the read-only API advisor on.
         self.advise_fn: Callable[[str], str] | None = None
@@ -542,9 +544,8 @@ class OrbBrain:
             stuck = False
             level = effort_for(text)
             self.effort = EFFORT[level]
-            if CHECKED.search(
-                text
-            ):  # waits for the self-check's score before answering
+            self._wants_check = bool(CHECKED.search(text))
+            if self._wants_check:  # waits for the self-check's score before answering
                 self.effort = {
                     **self.effort,
                     "seconds": max(self.effort["seconds"], CHECKED_SECONDS),
@@ -854,6 +855,11 @@ class OrbBrain:
             arguments = json.loads(raw) if isinstance(raw, str) else dict(raw)
             if not isinstance(arguments, dict):
                 raise ValueError("arguments must be an object")
+            if name == "light_research" and self._wants_check:
+                arguments = {
+                    **arguments,
+                    "check": True,
+                }  # the owner asked for the test/score
             if name == ADVISOR_TOOL_NAME:
                 result = self._ask_advisor(arguments)
             elif name == LOAD_TOOLS_NAME:

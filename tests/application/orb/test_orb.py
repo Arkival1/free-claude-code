@@ -785,3 +785,36 @@ def test_a_tool_call_written_as_text_is_still_run(toolbox):
         known,
     )
     assert [json.loads(c["function"]["arguments"]) for c in found] == [{"city": "York"}]
+
+
+def test_asking_for_the_score_turns_on_light_researchs_test():
+    from free_claude_code.application.orb.brain import CHECKED
+
+    class Box:
+        def __init__(self):
+            self.calls = []
+
+        def tools(self):
+            return [{"name": "light_research", "description": "x", "inputSchema": {}}]
+
+        def has(self, name):
+            return name == "light_research"
+
+        def call(self, name, args):
+            self.calls.append((name, dict(args)))
+            return "findings"
+
+    box = Box()
+    lm = FakeLmStudio(
+        [
+            tool_call("light_research", {"question": "Godot coyote time"}),
+            {"content": "Done."},
+        ]
+    )
+    brain = make_brain(lm, box, model="qwen")
+    brain.resumed = True
+    brain.ask('do light research on "Godot coyote time". Show the score at the end.')
+    assert box.calls == [
+        ("light_research", {"question": "Godot coyote time", "check": True})
+    ]
+    assert not CHECKED.search("light research on cats")
