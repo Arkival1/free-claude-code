@@ -222,6 +222,7 @@ class AddonInstaller:
             "remote_mcp": self._check_remote,
         }[link.kind](link)
         plan.link = link
+        plan.name = self._unique_name(plan.name, plan.source)
         with self._lock:
             self._plans[plan.id] = plan
         return plan.public()
@@ -905,8 +906,21 @@ class AddonInstaller:
         except OSError, ValueError:
             return []
 
+    def _unique_name(self, name: str, source: str) -> str:
+        """Two different links with the same name (two "awesome-gamedev" repos) each keep their own entry."""
+        taken = {r.get("name") for r in self.installed() if r.get("source") != source}
+        unique, n = name, 2
+        while unique in taken:
+            unique = f"{name}-{n}"
+            n += 1
+        return unique
+
     def _record(self, plan: Plan, result: dict[str, Any]) -> None:
-        records = [r for r in self.installed() if r.get("name") != plan.name]
+        records = [
+            r
+            for r in self.installed()
+            if r.get("name") != plan.name and r.get("source") != plan.source
+        ]
         records.append(
             {
                 "name": plan.name,

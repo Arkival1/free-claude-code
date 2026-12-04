@@ -223,18 +223,22 @@ class OrbStudio:
     def install_addon(self, plan_id: str) -> dict[str, Any]:
         """Install in the background (it can take minutes); progress shows in addon_status."""
         installer = self.addons
-        self.addon_results[plan_id] = {"status": "installing"}
+        plan = getattr(installer, "_plans", {}).get(plan_id)
+        about = {"title": plan.title, "source": plan.source} if plan else {}
+        self.addon_results[plan_id] = {"status": "installing", **about}
 
         def work() -> None:
             try:
                 self.addon_results[plan_id] = {
                     "status": "done",
                     "result": installer.install(plan_id),
+                    **about,
                 }
             except Exception as exc:
                 self.addon_results[plan_id] = {
                     "status": "failed",
                     "error": str(exc)[:400],
+                    **about,
                 }
                 self.activity.note(f"Add from link failed: {str(exc)[:120]}", "orb")
 

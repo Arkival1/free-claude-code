@@ -777,10 +777,24 @@
           .catch((e) => { $("info").textContent = e.message; });
         row.append(rm); box.append(row);
       }
+      // Still installing, or failed (with why): these stay listed so no link goes missing.
+      const done = new Set((s.installed || []).map((a) => a.source));
+      for (const [id, r] of Object.entries(s.results || {})) {
+        if (r.status === "done" || !r.source || done.has(r.source)) continue;
+        const row = mk("div", undefined, "item");
+        row.append(mk("span", r.status === "installing" ? `Installing: ${r.title}` : `Failed: ${r.title}: ${r.error}`,
+          r.status === "failed" ? "need" : "hint"));
+        if (r.status === "failed") {
+          const again = mk("button", "Try again"); again.type = "button";
+          again.onclick = () => { $("addonUrl").value = r.source; $("addonCheck").onclick(); };
+          row.append(again);
+        }
+        box.append(row);
+      }
     } catch { /* FCC starting */ }
   }
-  function drawPlan(p) {
-    const box = $("addonPlan"); box.textContent = "";
+  function drawPlan(p, holder) {
+    const box = holder || $("addonPlan"); box.textContent = "";
     const card = mk("div", undefined, "card");
     card.append(mk("b", `${p.title} · ${KINDS[p.kind] || p.kind}`));
     if (p.about) card.append(mk("div", p.about));
@@ -815,10 +829,20 @@
     row.append(go, no); card.append(row); box.append(card);
   }
   $("addonCheck").onclick = async () => {
-    const url = $("addonUrl").value.trim(); if (!url) return;
-    $("addonPlan").textContent = "Checking...";
-    try { drawPlan(await api("/orb/api/addons/check", { url })); }
-    catch (e) { $("addonPlan").textContent = ""; $("addonPlan").append(mk("div", "Problem: " + e.message, "need")); }
+    // One link or several (spaces or new lines between them): one card each.
+    const urls = [...new Set($("addonUrl").value.split(/\s+/).filter((u) => u.startsWith("http")))];
+    if (!urls.length) return;
+    const box = $("addonPlan"); box.textContent = "Checking...";
+    const cards = [];
+    for (const url of urls) {
+      try { cards.push(await api("/orb/api/addons/check", { url })); }
+      catch (e) { cards.push({ problem: `${url}: ${e.message}` }); }
+    }
+    box.textContent = "";
+    for (const c of cards) {
+      if (c.problem) { box.append(mk("div", "Problem: " + c.problem, "need")); continue; }
+      const holder = mk("div"); box.append(holder); drawPlan(c, holder);
+    }
   };
   drawAddons();
 

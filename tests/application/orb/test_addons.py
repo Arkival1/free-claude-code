@@ -314,3 +314,27 @@ def test_missing_node_blocks_the_install_and_non_mcp_packages_are_refused(tmp_pa
         installer.check("https://pypi.org/project/requests/")
     with pytest.raises(ValueError, match="too old"):
         installer.install("nope")
+
+
+def test_two_links_with_the_same_name_each_keep_their_own_entry(tmp_path):
+    a = {"README.md": "# Awesome game dev A\nGodot links."}
+    b = {"README.md": "# Awesome game dev B\nUnity links."}
+    web = FakeWeb(
+        {
+            "alice/awesome-gamedev": {"files": a, "zip": repo_zip(a)},
+            "bob/awesome-gamedev": {"files": b, "zip": repo_zip(b)},
+        }
+    )
+    installer, _, _, _ = make(tmp_path, web)
+    first = installer.check("https://github.com/alice/awesome-gamedev")
+    installer.install(first["plan_id"])
+    second = installer.check("https://github.com/bob/awesome-gamedev")
+    assert second["name"] == "awesome-gamedev-2"
+    installer.install(second["plan_id"])
+    again = installer.check(
+        "https://github.com/alice/awesome-gamedev"
+    )  # the same link again: same entry
+    assert again["name"] == "awesome-gamedev"
+    installer.install(again["plan_id"])
+    names = sorted(r["name"] for r in installer.installed())
+    assert names == ["awesome-gamedev", "awesome-gamedev-2"]
