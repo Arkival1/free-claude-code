@@ -326,6 +326,26 @@ def orb_addon_install(payload: OrbAddonPayload, request: Request) -> dict[str, o
     return orb_studio(request).install_addon(payload.plan_id)
 
 
+class OrbAddonManyPayload(BaseModel):
+    plan_ids: list[str] = Field(min_length=1, max_length=30)
+
+
+@router.post("/orb/api/addons/install_many")
+def orb_addon_install_many(
+    payload: OrbAddonManyPayload, request: Request
+) -> dict[str, object]:
+    """Install all: several checked links, one after another. Owner only."""
+    require_owner(request)
+    return orb_studio(request).install_addons([p[:40] for p in payload.plan_ids])
+
+
+@router.post("/orb/api/addons/update_all")
+def orb_addon_update_all(request: Request) -> dict[str, object]:
+    """Update all: fetch every added link again. Owner only."""
+    require_owner(request)
+    return orb_studio(request).update_addons()
+
+
 @router.get("/orb/api/addons")
 def orb_addons(request: Request) -> dict[str, object]:
     require_loopback_admin(request)

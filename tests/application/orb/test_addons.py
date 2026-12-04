@@ -82,6 +82,17 @@ class FakeWeb:
                 else httpx.Response(404)
             )
         if host == "datasets-server.huggingface.co":
+            if path == "/size":
+                return httpx.Response(
+                    200,
+                    json={
+                        "size": {
+                            "splits": [
+                                {"config": "default", "split": "train", "num_rows": 130}
+                            ]
+                        }
+                    },
+                )
             if path == "/splits":
                 return httpx.Response(
                     200, json={"splits": [{"config": "default", "split": "train"}]}
@@ -285,7 +296,7 @@ def test_a_hugging_face_dataset_goes_into_knowledge(tmp_path):
     plan = installer.check("https://huggingface.co/datasets/acme/gamedev-qa")
     assert plan["kind"] == "dataset" and plan["about"] == "Game dev Q&A"
     out = installer.install(plan["plan_id"])
-    assert out["rows"] == 130 and out["files_copied"] == 3
+    assert out["rows"] == 130 and out["files_copied"] == 2  # 100 rows per note
 
 
 def test_missing_node_blocks_the_install_and_non_mcp_packages_are_refused(tmp_path):
@@ -338,3 +349,45 @@ def test_two_links_with_the_same_name_each_keep_their_own_entry(tmp_path):
     installer.install(again["plan_id"])
     names = sorted(r["name"] for r in installer.installed())
     assert names == ["awesome-gamedev", "awesome-gamedev-2"]
+
+
+def test_a_dataset_reads_all_its_rows_and_safe_links_are_marked_for_auto_install(
+    tmp_path,
+):
+    installer, _, _, _ = make(tmp_path, FakeWeb({}))
+    plan = installer.check("https://huggingface.co/datasets/acme/gamedev-qa")
+    assert plan["steps"][0].startswith("Read all 130 rows") and plan["auto"] is True
+
+
+def test_install_all_and_update_all(tmp_path):
+    docs = {"README.md": "# Godot links\nScenes and nodes."}
+    web = FakeWeb(
+        {
+            "acme/godot-links": {"files": docs, "zip": repo_zip(docs)},
+            "acme/godot-mcp": {
+                "files": {
+                    "package.json": json.dumps(
+                        {
+                            "name": "godot-mcp",
+                            "dependencies": {"@modelcontextprotocol/sdk": "^1"},
+                        }
+                    )
+                }
+            },
+        },
+        npm={"godot-mcp"},
+    )
+    installer, _, _, _ = make(tmp_path, web)
+    knowledge = installer.check("https://github.com/acme/godot-links")
+    tool = installer.check("https://github.com/acme/godot-mcp")
+    assert (
+        knowledge["auto"] is True and tool["auto"] is False
+    )  # code never installs by itself
+    out = installer.install_many([knowledge["plan_id"], "missing", tool["plan_id"]])
+    assert [o["ok"] for o in out] == [
+        True,
+        False,
+        True,
+    ]  # one failing does not stop the rest
+    updated = installer.update_all()
+    assert len(updated) == 2 and all(o["ok"] for o in updated)

@@ -793,7 +793,7 @@
       }
     } catch { /* FCC starting */ }
   }
-  function drawPlan(p, holder) {
+  function drawPlan(p, holder, autoInstalling) {
     const box = holder || $("addonPlan"); box.textContent = "";
     const card = mk("div", undefined, "card");
     card.append(mk("b", `${p.title} · ${KINDS[p.kind] || p.kind}`));
@@ -826,8 +826,33 @@
         }, 2000);
       } catch (e) { go.disabled = false; go.textContent = "Install"; $("info").textContent = e.message; }
     };
-    row.append(go, no); card.append(row); box.append(card);
+    if (autoInstalling) card.append(mk("div", "Getting ready by itself (no code runs). It appears under Added when done.", "hint"));
+    else { row.append(go, no); card.append(row); }
+    box.append(card);
   }
+  let addonPoll = 0;
+  function pollAddons() {           // keep the list fresh while anything is installing
+    if (addonPoll) return;
+    addonPoll = setInterval(async () => {
+      await drawAddons();
+      const s = await api("/orb/api/addons").catch(() => ({}));
+      const busy = Object.values(s.results || {}).some((r) => r.status === "installing");
+      if (!busy) { clearInterval(addonPoll); addonPoll = 0; }
+    }, 2500);
+  }
+  async function installMany(ids, note) {
+    if (!ids.length) return;
+    try { await api("/orb/api/addons/install_many", { plan_ids: ids }); $("addonInfoLine").textContent = note; pollAddons(); }
+    catch (e) { $("addonInfoLine").textContent = "Problem: " + e.message; }
+  }
+  $("addonAuto").checked = store.get("addonAuto", true);
+  $("addonAuto").onchange = (e) => store.set("addonAuto", e.target.checked);
+  $("addonUrl").addEventListener("paste", () => setTimeout(() => $("addonCheck").onclick(), 60));   // check on paste
+  $("addonUpdate").onclick = async () => {
+    try { await api("/orb/api/addons/update_all", {}); $("addonUpdate").textContent = "Updating..."; pollAddons();
+      setTimeout(() => { $("addonUpdate").textContent = "Update all"; }, 4000); }
+    catch (e) { $("info").textContent = e.message; }
+  };
   $("addonCheck").onclick = async () => {
     // One link or several (spaces or new lines between them): one card each.
     const urls = [...new Set($("addonUrl").value.split(/\s+/).filter((u) => u.startsWith("http")))];
@@ -839,10 +864,21 @@
       catch (e) { cards.push({ problem: `${url}: ${e.message}` }); }
     }
     box.textContent = "";
+    const line = mk("div", "", "hint"); line.id = "addonInfoLine"; box.append(line);
+    const auto = $("addonAuto").checked;
+    const autoIds = [], waiting = [];
     for (const c of cards) {
       if (c.problem) { box.append(mk("div", "Problem: " + c.problem, "need")); continue; }
-      const holder = mk("div"); box.append(holder); drawPlan(c, holder);
+      const holder = mk("div"); box.append(holder);
+      if (auto && c.auto) { autoIds.push(c.plan_id); drawPlan(c, holder, true); }
+      else { drawPlan(c, holder); if (!(c.needs || []).length) waiting.push(c.plan_id); }
     }
+    if (waiting.length > 1) {          // several links waiting: one button for all
+      const all = mk("button", `Install all ${waiting.length}`); all.type = "button";
+      all.onclick = () => { all.disabled = true; installMany(waiting, `Installing ${waiting.length} links, one after another...`); };
+      box.insertBefore(all, line.nextSibling);
+    }
+    installMany(autoIds, `Getting ${autoIds.length} guide/dataset link${autoIds.length > 1 ? "s" : ""} ready by itself...`);
   };
   drawAddons();
 

@@ -72,12 +72,39 @@ MAX_ZIP_BYTES = 200 * 1024 * 1024
 MAX_UNZIPPED_BYTES = 500 * 1024 * 1024
 MAX_KNOWLEDGE_FILES = 400
 MAX_TEXT_FILE = 5 * 1024 * 1024
-DATASET_ROWS = 500
+DATASET_ROWS = (
+    20_000  # every row of a dataset, up to this many (owner: "read all rows")
+)
+ROWS_PER_NOTE = 100
+SAFE_KINDS = frozenset(
+    {"knowledge", "skills", "dataset"}
+)  # nothing runs: these may install by themselves
 _NAME = re.compile(r"[^a-z0-9_-]+")
 
 
 def slug(text: str) -> str:
     return _NAME.sub("-", str(text).casefold()).strip("-")[:48] or "addon"
+
+
+def _note_name(addon: str, rel: str) -> str:
+    """A note name that keeps the file's own name: the add-on, then the last folder and the file,
+    so two guides deep in the same long folder do not end up with the same cut-off name."""
+    parts = [
+        _NAME.sub("-", p.casefold()).strip("-")
+        for p in rel.rsplit(".", 1)[0].split("/")
+    ]
+    parts = [p for p in parts if p]
+    head = slug(addon)[:16].rstrip("-")
+    room = 56 - len(
+        head
+    )  # JARVIS keeps 60 characters of a note's name; leave room for "-2"
+    tail = parts[-1] if parts else ""
+    if len(tail) > room:  # cut from the front, at a word break
+        tail = tail[-room:]
+        tail = tail.split("-", 1)[1] if "-" in tail else tail
+    if parts[:-1] and len(tail) + len(parts[-2]) + 1 <= room:
+        tail = f"{parts[-2]}-{tail}"
+    return f"{head}-{tail}" if tail else head
 
 
 @dataclass(slots=True)
@@ -153,6 +180,8 @@ class Plan:
             "needs": self.needs,
             "warnings": self.warnings,
             "facts": self.facts,
+            # Guides, skill packs and datasets run no code: the orb installs these as soon as they are pasted.
+            "auto": self.kind in SAFE_KINDS and not self.needs,
             "next": "Nothing is installed yet. The owner presses Install in the orb window (Settings > Add from link).",
         }
 
@@ -167,6 +196,7 @@ class AddonInstaller:
         which: Callable[[str], str | None] = shutil.which,
         run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
         jarvis: Callable[[str, Mapping[str, Any]], str] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
         on_change: Callable[[], None] | None = None,
         note: Callable[[str], None] | None = None,
     ) -> None:
@@ -179,6 +209,7 @@ class AddonInstaller:
         )
         self.which, self.run = which, run
         self.jarvis = jarvis  # call a JARVIS tool: (name, args) -> text
+        self.sleep = sleep
         self.on_change = on_change  # reload the orb's tools after an MCP install
         self.note = note or (lambda text: None)
         self._plans: dict[str, Plan] = {}
@@ -501,6 +532,25 @@ class AddonInstaller:
                 "Hugging Face has no readable rows for this dataset (it may be gated or private)."
             )
         first = splits[0]
+        total = 0
+        try:  # how many rows the dataset has, so the plan can say "all 5,000 rows"
+            size = self._json(
+                f"https://datasets-server.huggingface.co/size?dataset={quote(dataset, safe='')}"
+            ).get("size", {})
+            for s in size.get("splits", []):
+                if (
+                    s.get("config") == first["config"]
+                    and s.get("split") == first["split"]
+                ):
+                    total = int(s.get("num_rows") or 0)
+        except httpx.HTTPError, ValueError, TypeError:
+            total = 0
+        if 0 < total <= DATASET_ROWS:
+            reading = f"Read all {total:,} rows"
+        elif total:
+            reading = f"Read the first {DATASET_ROWS:,} of {total:,} rows"
+        else:
+            reading = f"Read every row (up to {DATASET_ROWS:,})"
         try:
             info = self._json(f"https://huggingface.co/api/datasets/{dataset}")
         except httpx.HTTPError, ValueError:
@@ -517,13 +567,14 @@ class AddonInstaller:
             about,
             link.url,
             [
-                f"Read the first {DATASET_ROWS} rows of {first['config']}/{first['split']} from Hugging Face",
+                f"{reading} of {first['config']}/{first['split']} from Hugging Face",
                 "Write them as notes into JARVIS's Knowledge Inbox and import them (knowledge_search)",
             ],
             facts={
                 "config": first["config"],
                 "split": first["split"],
                 "dataset": dataset,
+                "rows": total,
                 "license": (info.get("cardData") or {}).get(
                     "license", "see the dataset page"
                 ),
@@ -707,7 +758,7 @@ class AddonInstaller:
             if path.stat().st_size > MAX_TEXT_FILE:
                 continue
             rel = path.relative_to(folder).as_posix()
-            name = slug(f"{plan.name} {rel.rsplit('.', 1)[0]}") or plan.name
+            name = _note_name(plan.name, rel)
             prefix = "Skill - " if only_skills else ""
             suffix = (
                 path.suffix.casefold()
@@ -761,29 +812,40 @@ class AddonInstaller:
         facts = plan.facts
         rows: list[dict[str, Any]] = []
         for offset in range(0, DATASET_ROWS, 100):
-            data = self._json(
+            self.installing[plan.id] = f"reading rows {offset + 1:,}+"
+            url = (
                 "https://datasets-server.huggingface.co/rows?dataset="
                 f"{quote(facts['dataset'], safe='')}&config={quote(facts['config'])}&split={quote(facts['split'])}"
                 f"&offset={offset}&length=100"
             )
-            got = [r.get("row", {}) for r in data.get("rows", [])]
+            r = self._get(url)
+            for attempt in range(
+                2
+            ):  # Hugging Face asks big readers to slow down now and then
+                if r.status_code != 429:
+                    break
+                self.sleep(2 * (attempt + 1))
+                r = self._get(url)
+            r.raise_for_status()
+            got = [x.get("row", {}) for x in r.json().get("rows", [])]
             rows += got
             if len(got) < 100:
                 break
         files = 0
-        for start in range(0, len(rows), 50):
+        for start in range(0, len(rows), ROWS_PER_NOTE):
+            part = rows[start : start + ROWS_PER_NOTE]
             lines = [
-                f"# {facts['dataset']} rows {start + 1}-{start + len(rows[start : start + 50])}",
+                f"# {facts['dataset']} rows {start + 1}-{start + len(part)}",
                 f"Source: {plan.source}",
                 "",
             ]
-            for n, row in enumerate(rows[start : start + 50], start + 1):
+            for n, row in enumerate(part, start + 1):
                 text = " | ".join(
                     f"{k}: {v}"
                     for k, v in row.items()
                     if isinstance(v, str | int | float) and str(v).strip()
                 )
-                lines.append(f"{n}. {text[:2000]}")
+                lines.append(f"{n}. {text[:4000]}")
             (inbox / f"{plan.name} rows {start + 1}.md").write_text(
                 "\n".join(lines), encoding="utf-8"
             )
@@ -884,8 +946,8 @@ class AddonInstaller:
     def _import_knowledge(self) -> int:
         total = 0
         for _ in range(
-            MAX_KNOWLEDGE_FILES // 25 + 2
-        ):  # JARVIS imports 25 files per call
+            DATASET_ROWS // ROWS_PER_NOTE // 25 + MAX_KNOWLEDGE_FILES // 25 + 2
+        ):  # JARVIS imports 25 files per call: go round until nothing waits
             raw = self.jarvis("knowledge_import", {}) if self.jarvis else "{}"
             try:
                 out = json.loads(raw).get("result", {})
@@ -934,6 +996,47 @@ class AddonInstaller:
         )
         self.home.mkdir(parents=True, exist_ok=True)
         self._records_path.write_text(json.dumps(records, indent=1), encoding="utf-8")
+
+    def install_many(self, plan_ids: list[str]) -> list[dict[str, Any]]:
+        """Install several, one after another; one failing does not stop the rest."""
+        out = []
+        for plan_id in plan_ids:
+            plan = self._plans.get(plan_id)
+            try:
+                out.append({"plan_id": plan_id, "ok": True, **self.install(plan_id)})
+            except Exception as exc:
+                out.append(
+                    {
+                        "plan_id": plan_id,
+                        "ok": False,
+                        "title": plan.title if plan else plan_id,
+                        "error": str(exc)[:300],
+                    }
+                )
+        return out
+
+    def update_all(self) -> list[dict[str, Any]]:
+        """Fetch every link added before again, so JARVIS has the newest version of each."""
+        out = []
+        for record in self.installed():
+            try:
+                plan = self.check(record["source"])
+                out.append(
+                    {
+                        "title": record.get("title", ""),
+                        "ok": True,
+                        **self.install(plan["plan_id"]),
+                    }
+                )
+            except Exception as exc:
+                out.append(
+                    {
+                        "title": record.get("title", ""),
+                        "ok": False,
+                        "error": str(exc)[:300],
+                    }
+                )
+        return out
 
     def remove(self, name: str) -> dict[str, Any]:
         records = self.installed()

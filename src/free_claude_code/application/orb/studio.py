@@ -245,6 +245,67 @@ class OrbStudio:
         threading.Thread(target=work, name="fcc-addon-install", daemon=True).start()
         return {"started": plan_id}
 
+    def install_addons(self, plan_ids: list[str]) -> dict[str, Any]:
+        """Install several, one after another, in the background (Install all / pasted links)."""
+        installer = self.addons
+        for plan_id in plan_ids:
+            plan = getattr(installer, "_plans", {}).get(plan_id)
+            about = {"title": plan.title, "source": plan.source} if plan else {}
+            self.addon_results[plan_id] = {"status": "installing", **about}
+
+        def work() -> None:
+            for plan_id in plan_ids:
+                about = {
+                    k: v
+                    for k, v in self.addon_results.get(plan_id, {}).items()
+                    if k in ("title", "source")
+                }
+                try:
+                    done = installer.install(plan_id)
+                    self.addon_results[plan_id] = {
+                        "status": "done",
+                        "result": done,
+                        **about,
+                    }
+                except Exception as exc:
+                    self.addon_results[plan_id] = {
+                        "status": "failed",
+                        "error": str(exc)[:400],
+                        **about,
+                    }
+                    self.activity.note(f"Add from link failed: {str(exc)[:120]}", "orb")
+
+        threading.Thread(
+            target=work, name="fcc-addon-install-many", daemon=True
+        ).start()
+        return {"started": plan_ids}
+
+    def update_addons(self) -> dict[str, Any]:
+        """Update all: fetch every added link again in the background."""
+        installer = self.addons
+        self.addon_results["update_all"] = {
+            "status": "installing",
+            "title": "Updating everything you added",
+        }
+
+        def work() -> None:
+            out = installer.update_all()
+            bad = [o for o in out if not o.get("ok")]
+            self.addon_results["update_all"] = {
+                "status": "done" if not bad else "failed",
+                "title": "Update all",
+                "result": {"updated": len(out) - len(bad), "failed": len(bad)},
+                "error": "; ".join(f"{o['title']}: {o.get('error', '')}" for o in bad)[
+                    :400
+                ],
+            }
+            self.activity.note(
+                f"Update all: {len(out) - len(bad)} updated, {len(bad)} failed", "orb"
+            )
+
+        threading.Thread(target=work, name="fcc-addon-update-all", daemon=True).start()
+        return {"started": "update_all"}
+
     def addon_status(self) -> dict[str, Any]:
         installer = self.addons
         return {

@@ -551,6 +551,13 @@ def test_add_from_link_checks_freely_but_only_the_owner_installs():
         done == ["p1"]
         and owner.get("/orb/api/addons").json()["results"]["p1"]["status"] == "done"
     )
+    assert (
+        jarvis.post(
+            "/orb/api/addons/install_many", json={"plan_ids": ["p1"]}
+        ).status_code
+        == 403
+    )
+    assert jarvis.post("/orb/api/addons/update_all").status_code == 403
 
 
 def test_research_settings_are_read_freely_but_only_the_owner_changes_them():
