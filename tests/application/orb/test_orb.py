@@ -18,8 +18,11 @@ from free_claude_code.application.orb import (
 from free_claude_code.application.orb.brain import (
     IMAGE_TOKENS,
     OLD_SCREEN,
+    STOP_LOOPING,
     clean_reply,
+    drop_repeats,
     estimate_tokens,
+    looping,
     thinking_of,
 )
 from free_claude_code.application.orb.studio import SpeechInbox, bundled_skills
@@ -42,9 +45,10 @@ def toolbox():
 class FakeLmStudio:
     """Scripted OpenAI-compatible LM Studio answers."""
 
-    def __init__(self, answers):
+    def __init__(self, answers, context=None):
         self.answers = list(answers)
         self.requests: list[dict] = []
+        self.context = context  # what LM Studio reports as the loaded model's memory
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/api/v0/models"):
@@ -54,13 +58,24 @@ class FakeLmStudio:
                     "data": [
                         {"id": "text-embed", "type": "embeddings", "state": "loaded"},
                         {"id": "other", "type": "llm", "state": "not-loaded"},
-                        {"id": "qwen3.5-4b", "type": "llm", "state": "loaded"},
+                        {
+                            "id": "qwen3.5-4b",
+                            "type": "llm",
+                            "state": "loaded",
+                            **(
+                                {"loaded_context_length": self.context}
+                                if self.context
+                                else {}
+                            ),
+                        },
                     ]
                 },
             )
         body = json.loads(request.content)
         self.requests.append(body)
         answer = dict(self.answers.pop(0) if self.answers else {"content": "ok"})
+        if "_status" in answer:
+            return httpx.Response(int(answer["_status"]), text=str(answer["_text"]))
         finish = answer.pop("_finish", "stop")
         return httpx.Response(
             200, json={"choices": [{"message": answer, "finish_reason": finish}]}
@@ -530,3 +545,100 @@ def test_a_message_with_a_screenshot_shows_it_and_keeps_the_words_later(toolbox)
     ]
     assert old and old[0]["content"].startswith("what do you think")
     assert brain.log[0]["text"] == "what do you think"
+
+
+def test_the_same_tool_twice_in_a_row_is_not_run_again_and_it_answers(toolbox):
+    lm = FakeLmStudio(
+        [
+            tool_call("weather_lookup", {"city": "Leeds"}),
+            tool_call("weather_lookup", {"city": "Leeds"}, call_id="c2"),
+            tool_call("weather_lookup", {"city": "Leeds"}, call_id="c3"),
+            {"content": "Sunny in Leeds, sir."},
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    reply = brain.ask("weather in leeds")
+    assert reply.text == "Sunny in Leeds, sir."
+    assert reply.tools_used == ["weather_lookup"]  # run once, not three times
+    assert "NOT RUN" in lm.requests[2]["messages"][-1]["content"]
+    assert lm.requests[3]["messages"][-1]["content"] == STOP_LOOPING
+    assert "tools" not in lm.requests[3]
+
+
+def test_a_think_going_round_in_circles_is_told_to_answer(toolbox):
+    circle = "I should check the weather first. " * 6
+    lm = FakeLmStudio(
+        [
+            {"content": "", "reasoning_content": circle, "_finish": "length"},
+            {"content": "It is sunny, sir."},
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    assert brain.ask("weather?").text == "It is sunny, sir."
+    assert lm.requests[1]["max_tokens"] == 1200  # no extra room for more circles
+    assert lm.requests[1]["messages"][-1]["content"] == STOP_LOOPING
+    assert looping(circle) and not looping(
+        "One thought. Then another one entirely. Done now."
+    )
+
+
+def test_repeated_sentences_in_a_reply_are_kept_once():
+    text = "The hub needs power from its own adapter. The hub needs power from its own adapter. Plug it in."
+    assert drop_repeats(text) == "The hub needs power from its own adapter. Plug it in."
+
+
+def test_memory_is_saved_before_the_models_real_context_is_full(toolbox):
+    lm = FakeLmStudio([], context=6000)
+    brain = make_brain(lm, toolbox, model="qwen3.5-4b", reply_tokens=500)
+    brain.resumed = True
+    for i in range(8):
+        lm.answers.append({"content": f"Answer {i} " + "detail " * 200})
+        brain.ask(f"Question {i} " + "words " * 200)
+    assert brain.context_size() == 6000  # read from LM Studio, not assumed
+    assert "Question 0" not in json.dumps(brain.history)
+    assert any(
+        line["who"] == "note" and "Obsidian" in line["text"] for line in brain.log
+    )
+    for body in lm.requests:  # never sent more than the model can hold
+        assert estimate_tokens(body["messages"]) < 6000
+
+
+def test_a_long_job_inside_one_message_saves_old_results_and_a_full_memory_recovers(
+    toolbox,
+):
+    lm = FakeLmStudio(
+        [
+            *[
+                tool_call("weather_lookup", {"city": f"City {n}"}, call_id=f"c{n}")
+                for n in range(5)
+            ],
+            {
+                "_status": 400,
+                "_text": "The number of tokens to keep exceeds the context length",
+            },
+            {"content": "Done, sir."},
+        ],
+        context=4000,
+    )
+    brain = make_brain(lm, toolbox, model="qwen3.5-4b", reply_tokens=300)
+    brain.resumed = True
+    big = "x" * 3000
+    original = toolbox.call_rich
+
+    def chatty(name, args):
+        text, images = original(name, args)
+        return (text + " " + big if name == "weather_lookup" else text), images
+
+    toolbox.call_rich = chatty
+    reply = brain.ask("weather in five cities")
+    assert reply.text == "Done, sir."
+    squeezed = [
+        m
+        for m in brain.history
+        if m["role"] == "tool" and str(m["content"]).startswith("(Saved")
+    ]
+    assert squeezed  # older results saved to Obsidian and replaced by a pointer
+    saved = toolbox.call("memory_offload", {"title": "probe"})
+    assert not saved.startswith("Saved note 'probe' (1 saved)")

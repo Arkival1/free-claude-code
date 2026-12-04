@@ -500,3 +500,79 @@ def test_the_autopilot_shows_the_model_its_screenshots(tmp_path, monkeypatch):
     look = bodies[1]["messages"][-1]
     assert look["role"] == "user" and look["content"][0]["type"] == "text"
     assert look["content"][1]["image_url"]["url"] == "data:image/jpeg;base64,QUJD"
+
+
+def test_the_autopilot_stops_repeating_the_same_step(tmp_path):
+    bodies = []
+
+    def lm(request):
+        bodies.append(json.loads(request.content))
+        call = {
+            "id": str(len(bodies)),
+            "type": "function",
+            "function": {
+                "name": "jarvis__research_search",
+                "arguments": '{"topic": "inverters"}',
+            },
+        }
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": "", "tool_calls": [call]}}]}
+        )
+
+    pilot, jarvis, *_ = make(tmp_path, lm=lm)
+    outcome = pilot.work("run-1", "owner")
+    searches = [c for c in jarvis.calls if c[0] == "research_search"]
+    assert len(searches) == 1  # run once; the repeats were refused, not run
+    assert "NOT RUN" in bodies[2]["messages"][-1]["content"]
+    assert (
+        outcome == "retry" and len(bodies) == 4
+    )  # gave up on the loop instead of 40 rounds
+    assert any(e["event"] == "stuck repeating" for e in pilot.journal_tail(5))
+
+
+def test_older_steps_are_saved_to_obsidian_before_they_are_trimmed(
+    tmp_path, monkeypatch
+):
+    import free_claude_code.application.orb.autopilot as ap
+
+    pilot, jarvis, _lm, studio = make(tmp_path)
+    studio.brain().context_size = lambda: 6000
+    monkeypatch.setattr(ap, "REPLY_TOKENS", 500)
+    talk = iter(range(100))
+
+    def chatty(request):
+        n = next(talk)
+        body = json.loads(request.content)
+        if n < 6:
+            call = {
+                "id": f"r{n}",
+                "type": "function",
+                "function": {
+                    "name": "jarvis__memory_recall",
+                    "arguments": json.dumps({"q": f"{n}"}),
+                },
+            }
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "", "tool_calls": [call]}}]},
+            )
+        return ScriptedLM()(request) if body else None
+
+    original = jarvis.call
+
+    def call(name, args):
+        return (
+            ok("long result " + "z" * 6000)
+            if name.endswith("memory_recall")
+            else original(name, args)
+        )
+
+    monkeypatch.setattr(jarvis, "call", call)
+    pilot._http = httpx.Client(transport=httpx.MockTransport(chatty))
+    pilot.work("run-1", "owner")
+    offloads = [c for c in jarvis.calls if c[0] == "memory_offload"]
+    assert offloads and offloads[0][1]["title"].startswith("Autopilot steps run-1")
+    assert "long result" in offloads[0][1]["content"]
+    assert any(
+        e["event"] == "saved older steps to Obsidian" for e in pilot.journal_tail(30)
+    )

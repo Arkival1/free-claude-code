@@ -360,9 +360,13 @@
   showChat(store.get("chatOpen", true));
   $("chatHide").onclick = () => showChat(false);
   $("chatBtn").onclick = () => showChat(true);
+  let shownChat = "";
   async function loadHistory() {
     try {
       const h = await api("/orb/api/history");
+      const sig = JSON.stringify((h.log || []).map((m) => [m.who, m.text, m.at]));
+      if (sig === shownChat) return;           // nothing new
+      shownChat = sig;
       log.textContent = "";
       for (const m of h.log || []) bubble(m.who, m.text, m);
       if (!(h.log || []).length) bubble("note", "Talk or type here. JARVIS uses LM Studio's model and its tools (MCP).");
@@ -370,6 +374,8 @@
     } catch { /* FCC still starting */ }
   }
   loadHistory();
+  // The desktop orb talks to the same JARVIS: show its messages here too.
+  setInterval(() => { if (!busy && !$("chat").hidden && !document.hidden) loadHistory(); }, 4000);
 
   async function ask(text) {
     if (!text || busy) return;
@@ -382,6 +388,7 @@
       wait.remove();
       if (data.compacted) { $("info").textContent = "Older conversation saved to Obsidian memory."; bubble("note", "Older part of this chat saved to Obsidian memory."); }
       bubble("jarvis", data.reply, { tools: data.tools_used, thinking: data.thinking });
+      shownChat = "";
       if (data.model) $("chatModel").textContent = data.model;
       setState("idle");
       await typeOut(data.reply);
@@ -538,7 +545,7 @@
     bubble("note", "Saving this chat to Obsidian memory...");
     try {
       const r = await api("/orb/api/new", {}); $("info").textContent = r.saved || "Started a new conversation.";
-      you.textContent = ""; caption.textContent = ""; log.textContent = "";
+      you.textContent = ""; caption.textContent = ""; log.textContent = ""; shownChat = "[]";
       bubble("note", "New chat. " + (r.saved ? "The last one is saved in Obsidian." : ""));
     } catch (err) { $("info").textContent = err.message; bubble("err", err.message); }
   }

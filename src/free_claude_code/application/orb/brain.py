@@ -5,6 +5,7 @@ handed to the vault through the ``memory_offload`` tool and replaced by a short
 memory note, so the owner can keep talking indefinitely.
 """
 
+import contextlib
 import json
 import re
 import shutil
@@ -113,13 +114,72 @@ class OrbReply:
     thinking: str = ""
 
 
+SAVE_AT = (
+    0.8  # save to Obsidian when the model's memory is 80% full (before it overflows)
+)
+# The same tool with the same arguments, back to back: twice is a loop. Looking again (a new
+# screenshot, a status check) is normal after an action, and allowed a few times in a row.
+REPEATS_ALLOWED = 1
+LOOK_REPEATS_ALLOWED = 3
+LOOK_WORDS = ("screenshot", "status", "wait", "read_page", "screen_info", "list")
+STOP_LOOPING = (
+    "(You are going round in circles. Stop using tools and stop thinking it over: answer the "
+    "owner now, in at most 4 sentences, with what you have. /no_think)"
+)
+_SENTENCE = re.compile(r"[^.!?\n]{25,}[.!?\n]")
+
+
+def looping(text: str, times: int = 3) -> bool:
+    """True when the same sentence keeps coming back: the model is stuck in its own head."""
+    counts: dict[str, int] = {}
+    for sentence in _SENTENCE.findall(text or ""):
+        key = " ".join(sentence.casefold().split())
+        counts[key] = counts.get(key, 0) + 1
+        if counts[key] >= times:
+            return True
+    return False
+
+
+def drop_repeats(text: str) -> str:
+    """Keep each sentence once: a small model sometimes repeats itself at the end of a reply."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for line in text.split("\n"):
+        key = " ".join(line.casefold().split())
+        if len(key) > 25 and key in seen:
+            continue
+        seen.add(key)
+        pieces = re.split(r"(?<=[.!?])\s+", line)
+        kept = []
+        for piece in pieces:
+            pkey = " ".join(piece.casefold().split())
+            if len(pkey) > 25 and pkey in seen and len(pieces) > 1:
+                continue
+            seen.add(pkey)
+            kept.append(piece)
+        out.append(" ".join(kept))
+    return "\n".join(out)
+
+
+def _too_long(text: str) -> bool:
+    """LM Studio's ways of saying the conversation no longer fits the model's memory."""
+    text = text.casefold()
+    return any(
+        w in text for w in ("context", "n_ctx", "too long", "exceed", "too many tokens")
+    )
+
+
+class ContextFull(RuntimeError):
+    """LM Studio said the conversation no longer fits."""
+
+
 def clean_reply(text: str) -> str:
     text = _THINK.sub("", text or "")
     if "</think>" in text:  # opening tag was in the prompt template
         text = text.split("</think>", 1)[1]
     if "<think>" in text.lower():  # cut off while still thinking: no answer yet
         text = text[: text.lower().index("<think>")]
-    return text.strip()
+    return drop_repeats(text.strip())
 
 
 def tool_text(raw: str) -> str:
@@ -253,6 +313,13 @@ class OrbBrain:
         self._starter = starter
         self._started_server = False
         self.vision: bool | None = None  # False once LM Studio says the model can't see
+        self._context_of: dict[
+            str, int
+        ] = {}  # model -> context length LM Studio reports
+        self._turn: dict[str, Any] | None = (
+            None  # the owner's message this turn started with
+        )
+        self._tools_tokens = 0
         self._seen: list[tuple[str, str]] = []  # screenshots from this round's tools
         self._lock = threading.Lock()
 
@@ -283,6 +350,11 @@ class OrbBrain:
                 and m.get("type") in {"llm", "vlm"}
                 and isinstance(m.get("id"), str)
             ]
+            for m in data:  # how much each model can hold, so memory is saved in time
+                if isinstance(m, dict) and isinstance(m.get("id"), str):
+                    size = m.get("loaded_context_length") or m.get("max_context_length")
+                    if isinstance(size, int) and size >= 2048:
+                        self._context_of[m["id"]] = size
             if models:
                 return sorted(models, key=lambda m: not m["loaded"])
         except httpx.HTTPError, ValueError, KeyError:
@@ -338,8 +410,9 @@ class OrbBrain:
                 )
             else:
                 self.history.append({"role": "user", "content": text})
-            compacted = self._compact_if_needed()
-            reply = OrbReply(text="", compacted=compacted, model=model)
+            self._turn = self.history[-1]
+            self._learn_context_size(model)
+            reply = OrbReply(text="", compacted=False, model=model)
             fits = self._fitting_tools(text)
             offered = [
                 openai_tool(t)
@@ -355,6 +428,10 @@ class OrbBrain:
             offered.append(LOAD_TOOLS_TOOL)
             self._offered = offered  # load_tools adds to this list during the turn
             self.tool_index = self._index(len(offered) - 1)
+            self._tools_tokens = len(json.dumps(offered)) // 3
+            reply.compacted = self._make_room()
+            last_key, in_a_row = "", 0
+            stuck = False
             for _ in range(MAX_TOOL_ROUNDS):
                 message = self._complete(self._messages(), offered)
                 reply.thinking = thinking_of(message) or reply.thinking
@@ -370,13 +447,29 @@ class OrbBrain:
                     }
                 )
                 for call in calls:
-                    self.history.append(self._run_call(call, reply))
+                    key = self._call_key(call)
+                    in_a_row = in_a_row + 1 if key == last_key else 1
+                    last_key = key
+                    allowed = (
+                        LOOK_REPEATS_ALLOWED
+                        if any(w in key.split("|")[0] for w in LOOK_WORDS)
+                        else REPEATS_ALLOWED
+                    )
+                    if in_a_row > allowed:
+                        stuck = stuck or in_a_row > allowed + 1
+                        self.history.append(self._repeat_answer(call))
+                    else:
+                        self.history.append(self._run_call(call, reply))
                 if self._seen:
                     drop_old_images(self.history)
                     self.history.append(screen_message(self._seen))
                     self._seen = []
-            else:
-                final = self._complete(self._messages(), [])
+                reply.compacted = self._make_room() or reply.compacted
+                if stuck:
+                    break
+            if not reply.text:
+                nudge = {"role": "user", "content": STOP_LOOPING}
+                final = self._complete([*self._messages(), nudge], [])
                 reply.text = clean_reply(final.get("content") or "")
             if not reply.text:
                 reply.text = (
@@ -392,6 +485,27 @@ class OrbBrain:
                 }
             )
             return reply
+
+    @staticmethod
+    def _call_key(call: Mapping[str, Any]) -> str:
+        function = call.get("function") or {}
+        raw = function.get("arguments") or "{}"
+        try:
+            args = json.loads(raw) if isinstance(raw, str) else dict(raw)
+        except ValueError, TypeError:
+            args = raw
+        return f"{function.get('name')}|{json.dumps(args, sort_keys=True, default=str)}"
+
+    @staticmethod
+    def _repeat_answer(call: Mapping[str, Any]) -> dict[str, Any]:
+        name = str((call.get("function") or {}).get("name") or "")
+        return {
+            "role": "tool",
+            "tool_call_id": str(call.get("id") or name),
+            "content": f"NOT RUN: you already called {name} with exactly these arguments, and its "
+            "result is above. Do not repeat it: use that result, try something different, or "
+            "answer the owner.",
+        }
 
     def _note_log(self, line: dict[str, Any]) -> None:
         line["at"] = self._clock().strftime("%H:%M")
@@ -473,17 +587,34 @@ class OrbBrain:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
-        message, finish = self._post(body)
-        # With Think on, a long think can use up the whole reply before any answer.
-        # Give it room once more instead of answering "I have no answer".
+        try:
+            message, finish = self._post(body)
+        except ContextFull:
+            # Memory full after all: save the older part to Obsidian now and try once more.
+            self._make_room(force=True)
+            body["messages"] = self._messages() + [
+                m for m in messages[-1:] if m.get("content") == STOP_LOOPING
+            ]
+            message, finish = self._post(body)
         if (
             finish == "length"
             and not clean_reply(message.get("content") or "")
             and not message.get("tool_calls")
-            and body["max_tokens"] < THINK_TOKENS
         ):
-            body["max_tokens"] = THINK_TOKENS
-            message, _ = self._post(body)
+            if looping(thinking_of(message)):
+                # Stuck in its own head: no more room for thinking, ask for the answer now.
+                body["messages"] = [
+                    *body["messages"],
+                    {"role": "user", "content": STOP_LOOPING},
+                ]
+                body["max_tokens"] = 1200
+                body.pop("tools", None)
+                body.pop("tool_choice", None)
+                message, _ = self._post(body)
+            elif body["max_tokens"] < THINK_TOKENS:
+                # A long (not looping) think used up the reply: give it room once more.
+                body["max_tokens"] = THINK_TOKENS
+                message, _ = self._post(body)
         return message
 
     def _post(self, body: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -506,6 +637,8 @@ class OrbBrain:
             drop_old_images(self.history)
             drop_old_images(body["messages"])
             return self._post(body)
+        if response.status_code == 400 and _too_long(response.text):
+            raise ContextFull(response.text[:200])
         if response.status_code >= 400:
             raise RuntimeError(
                 f"LM Studio answered {response.status_code}: {response.text[:300]}"
@@ -603,19 +736,82 @@ class OrbBrain:
         except RuntimeError as exc:
             return f"ERROR: {exc}"
 
-    def _budget(self) -> int:
-        return int(self.context_tokens * 0.55)
+    def context_size(self) -> int:
+        """How much the model can hold: what LM Studio says for the loaded model, else the default."""
+        return self._context_of.get(self.model or "", self.context_tokens)
 
-    def _compact_if_needed(self) -> bool:
-        if estimate_tokens(self._messages()) <= self._budget() or len(self.history) < 4:
+    def _learn_context_size(self, model: str) -> None:
+        if model not in self._context_of:
+            with contextlib.suppress(httpx.HTTPError, ValueError, KeyError):
+                self.list_models()
+            self._context_of.setdefault(model, self.context_tokens)
+
+    def _budget(self) -> int:
+        """Tokens the conversation may use before it is saved to Obsidian: 80% of what is left
+        after the reply's room and the tool descriptions sent with every message."""
+        size = self.context_size()
+        room = size - self.reply_tokens - self._tools_tokens
+        return max(size // 4, int(room * SAVE_AT))
+
+    def _make_room(self, force: bool = False) -> bool:
+        """Just before the model's memory is full: save the older talk to Obsidian and keep
+        a short summary, so nothing is lost and the model never overflows."""
+        if not force and estimate_tokens(self._messages()) <= self._budget():
             return False
-        cut = self._cut_point()
+        saved = self._compact_older_turns(force)
+        if force or estimate_tokens(self._messages()) > self._budget():
+            saved = self._squeeze_this_turn() or saved
+        if saved:
+            self._note_log(
+                {
+                    "who": "note",
+                    "text": "Saved the older part of our talk to Obsidian memory.",
+                }
+            )
+        return saved
+
+    def _compact_if_needed(self) -> bool:  # kept for older callers
+        return self._make_room()
+
+    def _turn_start(self) -> int:
+        for i, m in enumerate(self.history):
+            if m is self._turn:
+                return i
+        return len(self.history)
+
+    def _compact_older_turns(self, force: bool = False) -> bool:
+        """Earlier turns: summarised by the model, saved with memory_offload, then dropped."""
+        start = self._turn_start()
+        cut = start if force else min(self._cut_point() or start, start)
         if cut <= 0:
             return False
         old, self.history = self.history[:cut], self.history[cut:]
         summary = self._summarise(old)
         self._offload(summary)
         self._remember(summary)
+        return True
+
+    def _squeeze_this_turn(self) -> bool:
+        """A long job inside one turn: the older tool results are saved to Obsidian word for
+        word and replaced by a pointer; the newest two stay whole."""
+        start = self._turn_start()
+        results = [
+            m
+            for m in self.history[start:]
+            if m["role"] == "tool"
+            and not str(m.get("content", "")).startswith("(Saved")
+        ]
+        old = results[:-2]
+        if not old:
+            return False
+        text = "\n\n".join(f"- {str(m.get('content', ''))[:1500]}" for m in old)
+        self._offload(f"## Tool results from a long task\n\n{text}"[:15000])
+        for m in old:
+            m["content"] = (
+                "(Saved to Obsidian memory to make room; memory_recall finds it.) "
+                + str(m.get("content", ""))[:200]
+            )
+        drop_old_images(self.history)
         return True
 
     def _cut_point(self) -> int:

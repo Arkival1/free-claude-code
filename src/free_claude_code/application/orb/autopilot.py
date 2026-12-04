@@ -24,6 +24,10 @@ import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
 from .brain import (
+    LOOK_REPEATS_ALLOWED,
+    LOOK_WORDS,
+    REPEATS_ALLOWED,
+    SAVE_AT,
     clean_reply,
     drop_old_images,
     estimate_tokens,
@@ -37,7 +41,10 @@ from .toolbox import openai_tool, select_tools
 MAX_ROUNDS = 40  # model turns per stage attempt before asking JARVIS to check the stage
 MAX_NUDGES = 3
 TOOL_RESULT_CHARS = 2500  # web pages are long: keep each result small so the model's memory never overflows
-CONTEXT_TOKENS = 50_000
+CONTEXT_TOKENS = (
+    50_000  # used only when LM Studio does not say how much the model holds
+)
+REPLY_TOKENS = 4000
 SKIP_AFTER_FAILURES = 3
 SKIP_SECONDS = 30 * 60
 QUIZ_POLL_SECONDS = 45
@@ -564,8 +571,12 @@ class Autopilot:
             },
         ]
         tools_size = len(json.dumps(offered)) // 3
+        size = getattr(self.studio.brain(), "context_size", lambda: CONTEXT_TOKENS)()
+        # Save to Obsidian and trim when 80% of what is left (after the reply's room) is used.
+        limit = max(size // 4, int((size - REPLY_TOKENS - tools_size) * SAVE_AT))
         self.journal("stage", run_id=run_id, stage=nxt.get("stage"))
         nudges = 0
+        last_key, in_a_row = "", 0
         for round_no in range(1, MAX_ROUNDS + 1):
             why = self._should_pause(kind)
             if why:
@@ -575,6 +586,7 @@ class Autopilot:
             self.current.update(round=round_no)
             message = self._complete(messages, offered)
             if message.get("_trimmed"):
+                self._save_steps(run_id, messages[2:-4])
                 messages = messages[:2] + self._shorten(messages[2:], keep_last=4)
             calls = message.get("tool_calls") or []
             text = clean_reply(message.get("content") or "")
@@ -594,6 +606,32 @@ class Autopilot:
             messages.append({"role": "assistant", "content": text, "tool_calls": calls})
             seen: list[tuple[str, str]] = []
             for call in calls:
+                key = self._call_key(call)
+                in_a_row = in_a_row + 1 if key == last_key else 1
+                last_key = key
+                allowed = (
+                    LOOK_REPEATS_ALLOWED
+                    if any(w in key.split("|")[0] for w in LOOK_WORDS)
+                    else REPEATS_ALLOWED
+                )
+                if (
+                    in_a_row > allowed + 2
+                ):  # still repeating after being told twice: stop
+                    self.journal(
+                        "stuck repeating", run_id=run_id, tool=key.split("|")[0]
+                    )
+                    return self._check(run_id, "stopped: kept repeating the same step")
+                if in_a_row > allowed:
+                    name = str((call.get("function") or {}).get("name") or "")
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": str(call.get("id") or name),
+                            "content": f"NOT RUN: you just did exactly this ({name}, same arguments). "
+                            "Do not repeat it: use the result above or try a different way.",
+                        }
+                    )
+                    continue
                 name, result, raw = self._run_call(call, run_id, seen)
                 messages.append(
                     {
@@ -622,10 +660,48 @@ class Autopilot:
             if seen:  # let the model look at the screen it just captured
                 drop_old_images(messages)
                 messages.append(screen_message(seen))
-            # count the tool descriptions too: they are sent with every turn
-            if estimate_tokens(messages) + tools_size > CONTEXT_TOKENS * 0.45:
+            # Just before the model's memory is full: save the older steps to Obsidian, then trim.
+            if estimate_tokens(messages) > limit:
+                self._save_steps(run_id, messages[2:-8])
                 messages = messages[:2] + self._shorten(messages[2:])
         return self._check(run_id, "ran out of turns for this attempt")
+
+    @staticmethod
+    def _call_key(call: Mapping[str, Any]) -> str:
+        function = call.get("function") or {}
+        return f"{function.get('name')}|{function.get('arguments') or '{}'}"
+
+    def _save_steps(self, run_id: str, old: list[dict[str, Any]]) -> None:
+        """Before older steps are trimmed: keep them in Obsidian memory, word for word (cut short)."""
+        lines = []
+        for m in old:
+            content = m.get("content")
+            if (
+                not isinstance(content, str)
+                or not content.strip()
+                or content.startswith("(Older steps")
+            ):
+                continue
+            who = (
+                "Result"
+                if m["role"] == "tool"
+                else ("JARVIS" if m["role"] == "assistant" else "Note")
+            )
+            lines.append(f"- {who}: {content[:800]}")
+        if not lines:
+            return
+        stamp = time.strftime("%Y-%m-%d %H:%M")
+        stage = self.current.get("stage", "")
+        self._tool(
+            "memory_offload",
+            {
+                "title": f"Autopilot steps {run_id} {stamp}"[:120],
+                "content": (f"Stage: {stage}\n\n" + "\n".join(lines))[:15000],
+                "kind": "project",
+                "tags": ["autopilot", "steps"],
+            },
+        )
+        self.journal("saved older steps to Obsidian", run_id=run_id, steps=len(lines))
 
     def _check(self, run_id: str, summary: str) -> str:
         got = self._tool("workflow_done", {"run_id": run_id, "summary": summary})
@@ -714,7 +790,7 @@ class Autopilot:
             "model": brain.current_model(),
             "messages": messages,
             "temperature": 0.3,
-            "max_tokens": 4000,  # room for a model with Think on to think and still act
+            "max_tokens": REPLY_TOKENS,  # room for a model with Think on to think and still act
             "stream": False,
         }
         if tools:
