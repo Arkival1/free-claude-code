@@ -74,6 +74,13 @@
       <small>Each use asks you first unless you tick "always". Keys stay on this PC.</small>
       <div id="apiList"></div>
     </fieldset>
+    <fieldset id="addonSettings">
+      <legend>Add from link: tools and knowledge</legend>
+      <div class="hint">Paste a GitHub, Hugging Face dataset, npm or PyPI link. Nothing installs until you press Install.</div>
+      <div class="row"><input id="addonUrl" type="text" maxlength="500" placeholder="https://github.com/owner/repo"><button id="addonCheck" type="button">Check</button></div>
+      <div id="addonPlan"></div>
+      <div id="addonList"></div>
+    </fieldset>
     <fieldset id="pilotSettings">
       <legend>Autopilot</legend>
       <label class="check"><input id="pilotOn" type="checkbox" checked> Work on workflows by itself

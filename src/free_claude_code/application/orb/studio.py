@@ -199,6 +199,56 @@ class OrbStudio:
     def set_model(self, model: str | None) -> None:
         self.brain().model = model or None
 
+    # ---------- Add from link (GitHub, Hugging Face, npm, PyPI) ----------
+    @property
+    def addons(self):
+        if getattr(self, "_addons", None) is None:
+            from .addons import AddonInstaller
+            from .toolbox import lmstudio_mcp_paths
+
+            def jarvis(name: str, args: Any) -> str:
+                toolbox = self.brain().toolbox
+                return toolbox.call(toolbox.has(name) or name, dict(args))
+
+            self._addons = AddonInstaller(
+                Path.home() / ".fcc" / "addons",
+                lmstudio_mcp_paths(),
+                jarvis=jarvis,
+                on_change=self.reload_tools,
+                note=lambda text: self.activity.note(text, "orb"),
+            )
+            self.addon_results: dict[str, dict[str, Any]] = {}
+        return self._addons
+
+    def install_addon(self, plan_id: str) -> dict[str, Any]:
+        """Install in the background (it can take minutes); progress shows in addon_status."""
+        installer = self.addons
+        self.addon_results[plan_id] = {"status": "installing"}
+
+        def work() -> None:
+            try:
+                self.addon_results[plan_id] = {
+                    "status": "done",
+                    "result": installer.install(plan_id),
+                }
+            except Exception as exc:
+                self.addon_results[plan_id] = {
+                    "status": "failed",
+                    "error": str(exc)[:400],
+                }
+                self.activity.note(f"Add from link failed: {str(exc)[:120]}", "orb")
+
+        threading.Thread(target=work, name="fcc-addon-install", daemon=True).start()
+        return {"started": plan_id}
+
+    def addon_status(self) -> dict[str, Any]:
+        installer = self.addons
+        return {
+            "installed": installer.installed(),
+            "installing": dict(installer.installing),
+            "results": dict(self.addon_results),
+        }
+
     def reload_tools(self) -> None:
         brain = self.brain()
         reload = getattr(brain.toolbox, "reload", None)

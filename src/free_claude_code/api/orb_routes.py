@@ -5,6 +5,7 @@ import hmac
 import secrets
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from pydantic import BaseModel, Field
@@ -290,6 +291,55 @@ async def orb_chat(payload: OrbChatPayload, request: Request) -> dict[str, objec
 def orb_history(request: Request) -> dict[str, object]:
     require_loopback_admin(request)
     return orb_studio(request).chat_log()
+
+
+class OrbAddonCheckPayload(BaseModel):
+    url: str = Field(min_length=8, max_length=500)
+
+
+class OrbAddonPayload(BaseModel):
+    plan_id: str = Field(default="", max_length=40)
+    name: str = Field(default="", max_length=60)
+
+
+@router.post("/orb/api/addons/check")
+async def orb_addon_check(
+    payload: OrbAddonCheckPayload, request: Request
+) -> dict[str, object]:
+    """Look at a GitHub / Hugging Face / npm / PyPI link: what it is and what installing would do.
+    Read-only: nothing is installed (JARVIS may call this too)."""
+    require_loopback_admin(request)
+    studio = orb_studio(request)
+    try:
+        return await asyncio.to_thread(studio.addons.check, payload.url.strip())
+    except (ValueError, httpx.HTTPError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)[:400]) from exc
+
+
+@router.post("/orb/api/addons/install")
+def orb_addon_install(payload: OrbAddonPayload, request: Request) -> dict[str, object]:
+    """Install what a check described. Only the owner's orb window can do this."""
+    require_loopback_admin(request)
+    require_owner(request)
+    if not payload.plan_id:
+        raise HTTPException(status_code=422, detail="plan_id is required")
+    return orb_studio(request).install_addon(payload.plan_id)
+
+
+@router.get("/orb/api/addons")
+def orb_addons(request: Request) -> dict[str, object]:
+    require_loopback_admin(request)
+    return orb_studio(request).addon_status()
+
+
+@router.post("/orb/api/addons/remove")
+def orb_addon_remove(payload: OrbAddonPayload, request: Request) -> dict[str, object]:
+    require_loopback_admin(request)
+    require_owner(request)
+    try:
+        return orb_studio(request).addons.remove(payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/orb/api/stop")

@@ -507,3 +507,47 @@ def test_stop_button_and_live_progress():
     assert brain._stop.is_set()
     remote = TestClient(app, base_url="http://127.0.0.1", client=("10.0.0.9", 5000))
     assert remote.post("/orb/api/stop").status_code == 403
+
+
+def test_add_from_link_checks_freely_but_only_the_owner_installs():
+    from types import SimpleNamespace
+
+    app, _brain = app_with_fake_brain()
+    studio = app.state.orb_studio
+    done = []
+    studio._addons = SimpleNamespace(
+        check=lambda url: {"plan_id": "p1", "kind": "mcp", "title": url},
+        install=lambda plan_id: done.append(plan_id) or {"installed": "x"},
+        installed=lambda: [],
+        installing={},
+        remove=lambda name: {"removed": name},
+    )
+    studio.addon_results = {}
+    jarvis = local_client(
+        app, owner=False
+    )  # JARVIS talking to FCC: may check, never install
+    assert (
+        jarvis.post(
+            "/orb/api/addons/check", json={"url": "https://github.com/a/b"}
+        ).json()["plan_id"]
+        == "p1"
+    )
+    assert (
+        jarvis.post("/orb/api/addons/install", json={"plan_id": "p1"}).status_code
+        == 403
+    )
+    assert jarvis.post("/orb/api/addons/remove", json={"name": "x"}).status_code == 403
+    owner = local_client(app)
+    assert owner.post("/orb/api/addons/install", json={"plan_id": "p1"}).json() == {
+        "started": "p1"
+    }
+    import time
+
+    for _ in range(50):
+        if studio.addon_results.get("p1", {}).get("status") == "done":
+            break
+        time.sleep(0.02)
+    assert (
+        done == ["p1"]
+        and owner.get("/orb/api/addons").json()["results"]["p1"]["status"] == "done"
+    )

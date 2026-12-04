@@ -12,4 +12,8 @@ Shops and sites that block robots (Amazon, eBay...): browser_search(query, "amaz
 reads the results on screen; click a product with desktop_click_named("<its name>"), then read again.
 New or tricky app: app_notes(app) first (what worked before); afterwards app_note_add(app, worked|failed|idea, text).
 Something the owner taught you by showing you (desktop orb Rec): lesson_list(task), then read its how_to note.
+Several YouTube links + "find the pattern": videos_connect(urls, focus). Long transcript: transcript_read(file,
+start_percent, amount_percent) reads only a part. "Research together": together_start(topic); the owner browses, you
+search this PC with together_find(), then together_finish. A GitHub/Hugging Face link to add: fcc_addon_check(url);
+the owner presses Install in the orb window (you never install).
 Full guide: skills_read("mouse_and_search"). Never buy, download, install or log in without the owner.

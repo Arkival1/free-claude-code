@@ -743,6 +743,66 @@
       card.append(row); box.append(card);
     }
   }
+  // ---------- Add from link: tools and knowledge (nothing installs until the owner presses Install) ----------
+  const mk = (tag, text, cls) => el(tag, cls, text);   // text first, class second
+  const KINDS = { mcp: "Tools (MCP server)", knowledge: "Knowledge archive", skills: "Skill pack", dataset: "Dataset",
+    program: "Program (saved, not run)", remote_mcp: "Remote tools (MCP server)" };
+  async function drawAddons() {
+    const box = $("addonList"); box.textContent = "";
+    try {
+      const s = await api("/orb/api/addons");
+      for (const a of s.installed || []) {
+        const row = mk("div", undefined, "item"); row.append(mk("span", `${a.title} · ${KINDS[a.kind] || a.kind}`));
+        const rm = mk("button", "Remove"); rm.type = "button";
+        rm.onclick = () => api("/orb/api/addons/remove", { name: a.name }).then((r) => { $("info").textContent = r.note || "Removed."; drawAddons(); })
+          .catch((e) => { $("info").textContent = e.message; });
+        row.append(rm); box.append(row);
+      }
+    } catch { /* FCC starting */ }
+  }
+  function drawPlan(p) {
+    const box = $("addonPlan"); box.textContent = "";
+    const card = mk("div", undefined, "card");
+    card.append(mk("b", `${p.title} · ${KINDS[p.kind] || p.kind}`));
+    if (p.about) card.append(mk("div", p.about));
+    const f = p.facts || {};
+    const facts = [f.stars != null ? `${f.stars} stars` : "", f.license ? `licence: ${f.license}` : "", f.updated ? `updated ${f.updated}` : ""].filter(Boolean).join(" · ");
+    if (facts) card.append(mk("div", facts, "hint"));
+    const steps = mk("ol"); for (const s of p.steps || []) steps.append(mk("li", s)); card.append(steps);
+    if (p.runs) { const r = mk("div"); r.append(mk("span", "Runs: ")); r.append(mk("code", p.runs.url || [p.runs.command, ...(p.runs.args || [])].join(" "))); card.append(r); }
+    for (const w of p.warnings || []) card.append(mk("div", "⚠ " + w, "warn"));
+    for (const n of p.needs || []) card.append(mk("div", "Needed first: " + n, "need"));
+    const row = mk("div", undefined, "row");
+    const go = mk("button", "Install"); go.type = "button"; go.disabled = (p.needs || []).length > 0;
+    const no = mk("button", "Cancel"); no.type = "button"; no.onclick = () => { box.textContent = ""; };
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = "Installing...";
+      try {
+        await api("/orb/api/addons/install", { plan_id: p.plan_id });
+        const wait = setInterval(async () => {
+          const s = await api("/orb/api/addons").catch(() => ({}));
+          const r = (s.results || {})[p.plan_id];
+          const now = (s.installing || {})[p.plan_id];
+          if (now) go.textContent = "Installing: " + now;
+          if (r && r.status !== "installing") {
+            clearInterval(wait);
+            box.textContent = "";
+            box.append(mk("div", r.status === "done" ? "Done. " + ((r.result || {}).next || "") : "Problem: " + r.error, r.status === "done" ? "hint" : "need"));
+            drawAddons();
+          }
+        }, 2000);
+      } catch (e) { go.disabled = false; go.textContent = "Install"; $("info").textContent = e.message; }
+    };
+    row.append(go, no); card.append(row); box.append(card);
+  }
+  $("addonCheck").onclick = async () => {
+    const url = $("addonUrl").value.trim(); if (!url) return;
+    $("addonPlan").textContent = "Checking...";
+    try { drawPlan(await api("/orb/api/addons/check", { url })); }
+    catch (e) { $("addonPlan").textContent = ""; $("addonPlan").append(mk("div", "Problem: " + e.message, "need")); }
+  };
+  drawAddons();
+
   drawHelpers(); drawApis(); setInterval(drawApis, 5000);
 
   $("sitesBtn").onclick = () => window.open("/orb/sites", "_blank");
