@@ -489,3 +489,21 @@ def test_orb_chat_can_carry_a_screenshot_from_the_desktop_orb():
         "/orb/api/chat", json={"text": "x", "image": "javascript:alert(1)"}
     )
     assert bad.status_code == 422
+
+
+def test_stop_button_and_live_progress():
+    app, brain = app_with_fake_brain()
+    client = local_client(app)
+    assert client.post("/orb/api/stop").json() == {
+        "stopping": False
+    }  # nothing running yet
+    client.post("/orb/api/chat", json={"text": "hi"})
+    brain.progress = {"step": 2, "last_tool": "browser_search", "searches": 1}
+    assert (
+        client.get("/orb/api/status").json()["progress"]["last_tool"]
+        == "browser_search"
+    )
+    assert client.post("/orb/api/stop").json() == {"stopping": True}
+    assert brain._stop.is_set()
+    remote = TestClient(app, base_url="http://127.0.0.1", client=("10.0.0.9", 5000))
+    assert remote.post("/orb/api/stop").status_code == 403

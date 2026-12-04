@@ -4,7 +4,10 @@ desktop_type, desktop_hotkey "enter"); (2) named controls (desktop_ui_controls, 
 desktop_type_into, desktop_menu); (3) screenshots last: desktop_screenshot, zoom if small, then
 desktop_click_box_image with the picture's own pixels. After every click or key, look again and say if it
 worked. Failed twice? Change method. Dropdowns: down + enter. Scrolling: page_down. Pop-ups: escape or Close.
-Search any engine or site: browser_search(query, site) gives you the results; website_read(url) reads one.
+Where to look, fastest first: knowledge_search (files the owner gave you), offline_search (Wikipedia, Godot,
+Python/JS/CSS/HTML docs on this PC, instant), then the web. Search any engine or site with browser_search(query, site):
+it reads the real results from the owner's browser when search engines block you. website_read(url) reads a result
+(also "offline:..." and "note:..." links). Never search again for nearly the same words: use what you found.
 Shops and sites that block robots (Amazon, eBay...): browser_search(query, "amazon"), then desktop_read_page()
 reads the results on screen; click a product with desktop_click_named("<its name>"), then read again.
 New or tricky app: app_notes(app) first (what worked before); afterwards app_note_add(app, worked|failed|idea, text).

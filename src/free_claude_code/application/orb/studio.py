@@ -215,6 +215,7 @@ class OrbStudio:
             "base_url": self._base_url_provider(),
             "servers": list(getattr(toolbox, "server_names", []) or []),
             "tool_problems": list(getattr(toolbox, "problems", []) or [])[-5:],
+            "progress": dict(brain.progress) if brain else {},
             "turns": sum(1 for m in brain.history if m["role"] == "user")
             if brain
             else 0,

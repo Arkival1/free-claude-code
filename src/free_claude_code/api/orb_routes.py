@@ -292,6 +292,16 @@ def orb_history(request: Request) -> dict[str, object]:
     return orb_studio(request).chat_log()
 
 
+@router.post("/orb/api/stop")
+def orb_stop(request: Request) -> dict[str, object]:
+    """Stop button: JARVIS finishes the step he is on and answers with what he has."""
+    require_loopback_admin(request)
+    brain = orb_studio(request)._brain
+    if brain is not None:
+        brain.stop()
+    return {"stopping": brain is not None}
+
+
 @router.post("/orb/api/new")
 async def orb_new(request: Request) -> dict[str, object]:
     require_loopback_admin(request)

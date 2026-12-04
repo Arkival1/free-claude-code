@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -50,7 +51,6 @@ LOAD_TOOLS_TOOL: dict[str, Any] = {
     },
 }
 LOG_KEEP = 200  # chat lines the orb window can show again after a reload
-THINK_TOKENS = 16_000  # room for a reply when Think used up the first try
 
 
 def lms_command() -> str | None:
@@ -127,6 +127,56 @@ STOP_LOOPING = (
     "owner now, in at most 4 sentences, with what you have. /no_think)"
 )
 _SENTENCE = re.compile(r"[^.!?\n]{25,}[.!?\n]")
+
+
+# How hard to think, by how complicated the message is (the owner: "depends how complicated").
+# step: room for each step (thinking + the next tool call); final: room for the answer;
+# seconds: the time limit for the whole message; searches: searches allowed for one message.
+EFFORT = {
+    "simple": {"step": 900, "final": 2500, "seconds": 180, "searches": 3},
+    "normal": {"step": 1800, "final": 4000, "seconds": 360, "searches": 4},
+    "complex": {"step": 3500, "final": 8000, "seconds": 900, "searches": 6},
+}
+_COMPLEX_WORDS = re.compile(
+    r"\b(build|code|program|script|debug|design|plan|compare|analy[sz]e|strategy|explain why|"
+    r"step by step|in depth|detailed|thorough|architecture|refactor|write (a|an|the)|"
+    r"create (a|an)|website|app|game|godot|essay|report)\b",
+    re.I,
+)
+_SIMPLE_WORDS = re.compile(
+    r"^(hi|hello|hey|thanks|thank you|what time|open|close|play|stop|pause|who is|what is|"
+    r"when is|where is|how much|how many|search|find|look up|light research)\b",
+    re.I,
+)
+SEARCH_WORDS = ("search", "light_research", "research_learn")
+DECIDE_NOW = (
+    "(Enough thinking for this step. Decide now: call the one tool you need next, or answer "
+    "the owner. /no_think)"
+)
+TIME_UP = (
+    "(Time is up for this message. Answer the owner now with what you have found, and say in "
+    "one line what is still left to do. /no_think)"
+)
+
+
+def effort_for(text: str) -> str:
+    """'simple', 'normal' or 'complex', from the owner's words."""
+    words = text.split()
+    hard = len(_COMPLEX_WORDS.findall(text))
+    score = (len(words) > 40) + (hard >= 1) + (hard >= 3 or text.count(" then ") >= 2)
+    if score == 0 and (len(words) <= 8 or _SIMPLE_WORDS.match(text.strip())):
+        return "simple"
+    return "complex" if score >= 2 else "normal"
+
+
+def search_words(arguments: Mapping[str, Any]) -> set[str]:
+    text = " ".join(
+        str(v) for k, v in arguments.items() if k in ("query", "topic", "question", "q")
+    )
+    words = {w for w in re.findall(r"[a-z0-9]+", text.casefold()) if len(w) > 2}
+    return {
+        w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words
+    }  # review = reviews
 
 
 def looping(text: str, times: int = 3) -> bool:
@@ -320,6 +370,10 @@ class OrbBrain:
             None  # the owner's message this turn started with
         )
         self._tools_tokens = 0
+        self._stop = threading.Event()  # the owner pressed Stop
+        self.effort = EFFORT["normal"]
+        # What the chat shows while JARVIS works: when it started, the step, last tool, searches.
+        self.progress: dict[str, Any] = {}
         self._seen: list[tuple[str, str]] = []  # screenshots from this round's tools
         self._lock = threading.Lock()
 
@@ -432,7 +486,30 @@ class OrbBrain:
             reply.compacted = self._make_room()
             last_key, in_a_row = "", 0
             stuck = False
+            level = effort_for(text)
+            self.effort = EFFORT[level]
+            self._stop.clear()
+            started = time.monotonic()
+            searched: list[set[str]] = []
+            self.progress = {
+                "started": time.time(),
+                "effort": level,
+                "step": 0,
+                "last_tool": "",
+                "searches": 0,
+            }
+            closing = STOP_LOOPING
             for _ in range(MAX_TOOL_ROUNDS):
+                if self._stop.is_set():
+                    used = ", ".join(dict.fromkeys(reply.tools_used))
+                    reply.text = "Stopped, sir." + (
+                        f" (I had used: {used}.)" if used else ""
+                    )
+                    break
+                if time.monotonic() - started > self.effort["seconds"]:
+                    closing = TIME_UP
+                    break
+                self.progress["step"] += 1
                 message = self._complete(self._messages(), offered)
                 reply.thinking = thinking_of(message) or reply.thinking
                 calls = message.get("tool_calls") or []
@@ -455,10 +532,21 @@ class OrbBrain:
                         if any(w in key.split("|")[0] for w in LOOK_WORDS)
                         else REPEATS_ALLOWED
                     )
+                    name = str((call.get("function") or {}).get("name") or "")
+                    refusal = self._search_refusal(call, name, searched)
                     if in_a_row > allowed:
                         stuck = stuck or in_a_row > allowed + 1
                         self.history.append(self._repeat_answer(call))
+                    elif refusal:
+                        self.history.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": str(call.get("id") or name),
+                                "content": refusal,
+                            }
+                        )
                     else:
+                        self.progress["last_tool"] = name
                         self.history.append(self._run_call(call, reply))
                 if self._seen:
                     drop_old_images(self.history)
@@ -468,9 +556,10 @@ class OrbBrain:
                 if stuck:
                     break
             if not reply.text:
-                nudge = {"role": "user", "content": STOP_LOOPING}
+                nudge = {"role": "user", "content": closing}
                 final = self._complete([*self._messages(), nudge], [])
                 reply.text = clean_reply(final.get("content") or "")
+            self.progress = {}
             if not reply.text:
                 reply.text = (
                     "Done." if reply.tools_used else "I have no answer for that."
@@ -485,6 +574,39 @@ class OrbBrain:
                 }
             )
             return reply
+
+    def stop(self) -> None:
+        """The owner pressed Stop: finish after the current step."""
+        self._stop.set()
+
+    def _search_refusal(
+        self, call: Mapping[str, Any], name: str, searched: list[set[str]]
+    ) -> str:
+        """Searching again for almost the same words, or too many searches for one message,
+        is a loop: refuse it and say what to do instead."""
+        if not any(w in name for w in SEARCH_WORDS):
+            return ""
+        raw = (call.get("function") or {}).get("arguments") or "{}"
+        try:
+            args = json.loads(raw) if isinstance(raw, str) else dict(raw)
+        except ValueError, TypeError:
+            return ""
+        words = search_words(args if isinstance(args, dict) else {})
+        for earlier in searched:
+            if words and earlier and len(words & earlier) / len(words | earlier) >= 0.6:
+                return (
+                    "NOT RUN: you already searched for almost the same words; the results are "
+                    "above. Do not search again: read one result (website_read), try a different "
+                    "source (knowledge_search, offline_search, browser_search), or answer."
+                )
+        if len(searched) >= self.effort["searches"]:
+            return (
+                "NOT RUN: that is enough searching for this message. Answer the owner now from "
+                "the results you have, and say what you could not find."
+            )
+        searched.append(words)
+        self.progress["searches"] = len(searched)
+        return ""
 
     @staticmethod
     def _call_key(call: Mapping[str, Any]) -> str:
@@ -581,9 +703,12 @@ class OrbBrain:
             "model": self.current_model(),
             "messages": messages,
             "temperature": 0.4,
-            "max_tokens": self.reply_tokens,
+            "max_tokens": min(self.effort["step"], self.reply_tokens)
+            if tools
+            else self.effort["final"],
             "stream": False,
         }
+        final_room = max(self.effort["final"], body["max_tokens"])
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
@@ -596,12 +721,13 @@ class OrbBrain:
                 m for m in messages[-1:] if m.get("content") == STOP_LOOPING
             ]
             message, finish = self._post(body)
-        if (
-            finish == "length"
-            and not clean_reply(message.get("content") or "")
-            and not message.get("tool_calls")
-        ):
-            if looping(thinking_of(message)):
+        if finish == "length" and not message.get("tool_calls"):
+            if clean_reply(message.get("content") or ""):
+                if body["max_tokens"] < final_room:
+                    # The answer itself was cut off: give it the answer's room.
+                    body["max_tokens"] = final_room
+                    message, _ = self._post(body)
+            elif looping(thinking_of(message)):
                 # Stuck in its own head: no more room for thinking, ask for the answer now.
                 body["messages"] = [
                     *body["messages"],
@@ -611,9 +737,13 @@ class OrbBrain:
                 body.pop("tools", None)
                 body.pop("tool_choice", None)
                 message, _ = self._post(body)
-            elif body["max_tokens"] < THINK_TOKENS:
-                # A long (not looping) think used up the reply: give it room once more.
-                body["max_tokens"] = THINK_TOKENS
+            else:
+                # Thought for this step's whole room: decide now (thinking stays short per step).
+                body["messages"] = [
+                    *body["messages"],
+                    {"role": "user", "content": DECIDE_NOW},
+                ]
+                body["max_tokens"] = final_room
                 message, _ = self._post(body)
         return message
 

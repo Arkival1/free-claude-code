@@ -383,9 +383,27 @@
     you.textContent = text; caption.textContent = ""; setState("thinking");
     bubble("you", text);
     const wait = bubble("note", "Thinking...");
+    // Live progress: time, step, last tool and searches, plus a Stop button.
+    const waitText = wait.firstChild, stop = document.createElement("button");
+    stop.type = "button"; stop.textContent = "Stop"; stop.className = "stopBtn";
+    stop.onclick = () => { stop.disabled = true; stop.textContent = "Stopping..."; api("/orb/api/stop", {}).catch(() => {}); };
+    wait.append(stop);
+    const since = Date.now();
+    const ticker = setInterval(async () => {
+      const secs = Math.round((Date.now() - since) / 1000);
+      let line = `Thinking... ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+      try {
+        const p = (await api("/orb/api/status")).progress || {};
+        if (p.step) line += ` · step ${p.step}`;
+        if (p.last_tool) line += ` · used ${p.last_tool}`;
+        if (p.searches) line += ` · ${p.searches} search${p.searches > 1 ? "es" : ""}`;
+        if (p.effort) line += ` · ${p.effort} task`;
+      } catch { /* keep the timer going */ }
+      waitText.textContent = line;
+    }, 1500);
     try {
       const data = await api("/orb/api/chat", { text });
-      wait.remove();
+      clearInterval(ticker); wait.remove();
       if (data.compacted) { $("info").textContent = "Older conversation saved to Obsidian memory."; bubble("note", "Older part of this chat saved to Obsidian memory."); }
       bubble("jarvis", data.reply, { tools: data.tools_used, thinking: data.thinking });
       shownChat = "";
@@ -394,7 +412,7 @@
       await typeOut(data.reply);
       await speak(data.reply);
     } catch (err) {
-      wait.remove(); bubble("err", "Problem: " + err.message);
+      clearInterval(ticker); wait.remove(); bubble("err", "Problem: " + err.message);
       setState("error"); caption.textContent = "Problem: " + err.message;
       setTimeout(() => state === "error" && setState("idle"), 4000);
     } finally { busy = false; }

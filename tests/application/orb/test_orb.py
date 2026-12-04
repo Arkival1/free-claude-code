@@ -16,11 +16,15 @@ from free_claude_code.application.orb import (
     select_tools,
 )
 from free_claude_code.application.orb.brain import (
+    DECIDE_NOW,
+    EFFORT,
     IMAGE_TOKENS,
     OLD_SCREEN,
     STOP_LOOPING,
+    TIME_UP,
     clean_reply,
     drop_repeats,
+    effort_for,
     estimate_tokens,
     looping,
     thinking_of,
@@ -298,7 +302,7 @@ def test_brain_starts_lmstudio_server_once_when_it_is_off(toolbox):
     assert state["starts"] == 1 and brain.model == "qwen3.5-4b"
 
 
-def test_brain_gives_think_room_and_keeps_a_chat_log(toolbox):
+def test_a_long_think_is_asked_to_decide_and_keeps_a_chat_log(toolbox):
     lm = FakeLmStudio(
         [
             {"content": "<think>hmm, the owner wants", "_finish": "length"},
@@ -312,7 +316,9 @@ def test_brain_gives_think_room_and_keeps_a_chat_log(toolbox):
     brain.resumed = True
     reply = brain.ask("explain")
     assert reply.text == "Here it is." and reply.thinking == "They want a short answer."
-    assert [r["max_tokens"] for r in lm.requests] == [4000, 16000]
+    # A simple message: a short step; a think that fills it is told to decide (not given 16,000 more).
+    assert [r["max_tokens"] for r in lm.requests] == [900, 2500]
+    assert lm.requests[1]["messages"][-1]["content"] == DECIDE_NOW
     assert [(m["who"], m["text"]) for m in brain.log] == [
         ("you", "explain"),
         ("jarvis", "Here it is."),
@@ -642,3 +648,99 @@ def test_a_long_job_inside_one_message_saves_old_results_and_a_full_memory_recov
     assert squeezed  # older results saved to Obsidian and replaced by a pointer
     saved = toolbox.call("memory_offload", {"title": "probe"})
     assert not saved.startswith("Saved note 'probe' (1 saved)")
+
+
+def test_how_hard_he_thinks_depends_on_the_task():
+    assert effort_for("what time is it") == "simple"
+    assert effort_for("search amazon for a usb c hub") == "simple"
+    assert (
+        effort_for("why does my laptop get hot when I play games at night") == "normal"
+    )
+    assert (
+        effort_for(
+            "build a godot game with a player, then design the levels, then write the code step by step"
+        )
+        == "complex"
+    )
+    assert EFFORT["complex"]["step"] > EFFORT["simple"]["step"]
+
+
+def test_similar_searches_are_refused_and_searches_are_capped(toolbox):
+    lm = FakeLmStudio(
+        [
+            tool_call("weather_lookup", {"city": "Leeds"}),
+            tool_call("research_search", {"topic": "usb c hub review"}, call_id="s1"),
+            tool_call("research_search", {"topic": "usb-c hub reviews"}, call_id="s2"),
+            {"content": "The best one is the Anker, sir."},
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    original = toolbox.call_rich
+    toolbox.call_rich = lambda name, args: (
+        ("results: Anker hub", [])
+        if name == "research_search"
+        else original(name, args)
+    )
+    toolbox.tools = lambda: [
+        *McpToolbox.tools(toolbox),
+        {
+            "name": "research_search",
+            "description": "Search the web",
+            "inputSchema": {"type": "object"},
+        },
+    ]
+    assert (
+        brain.ask("find the best usb c hub").text == "The best one is the Anker, sir."
+    )
+    assert reply_tool(lm, 3).startswith(
+        "NOT RUN: you already searched for almost the same words"
+    )
+    assert brain.progress == {}  # cleared when the answer is ready
+
+
+def reply_tool(lm, request_index):
+    return lm.requests[request_index]["messages"][-1]["content"]
+
+
+def test_time_limit_and_stop_end_the_message_with_an_answer(toolbox, monkeypatch):
+    import free_claude_code.application.orb.brain as brain_module
+
+    clock = {"t": 0.0}
+    monkeypatch.setattr(brain_module.time, "monotonic", lambda: clock["t"])
+
+    def slow(request):
+        clock["t"] += (
+            200  # every step takes 200 s: past the simple limit (180 s) after one step
+        )
+        return lm.handler(request)
+
+    lm = FakeLmStudio(
+        [
+            tool_call("weather_lookup", {"city": "Leeds"}),
+            {"content": "Sunny so far, sir."},
+        ]
+    )
+    brain = OrbBrain(
+        base_url="http://127.0.0.1:1234/v1",
+        toolbox=toolbox,
+        skills="",
+        model="qwen",
+        http=httpx.Client(transport=httpx.MockTransport(slow)),
+    )
+    brain.resumed = True
+    assert brain.ask("weather in leeds").text == "Sunny so far, sir."
+    assert lm.requests[-1]["messages"][-1]["content"] == TIME_UP
+    lm.answers[:] = [
+        tool_call("weather_lookup", {"city": "York"}),
+        tool_call("weather_lookup", {"city": "Hull"}),
+    ]
+    real = lm.handler
+
+    def press_stop(request):
+        brain.stop()  # the owner presses Stop while JARVIS is working
+        return real(request)
+
+    monkeypatch.setattr(lm, "handler", press_stop)
+    reply = brain.ask("weather in york")
+    assert reply.text.startswith("Stopped, sir.") and "weather_lookup" in reply.text
