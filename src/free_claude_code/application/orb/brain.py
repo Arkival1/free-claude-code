@@ -138,8 +138,72 @@ def tool_text(raw: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+IMAGE_TOKENS = 1200  # what one screenshot costs a vision model, roughly
+SCREEN_IMAGES = 2  # pictures sent per step (the newest ones)
+LOOK_TEXT = (
+    "Here is the screen from {tools}. Before you click: find the exact target in THIS "
+    "picture (its words, colour and where it is). Use the picture's own pixel numbers "
+    "with desktop_click_image / desktop_click_box_image. Small or unclear? Use "
+    "desktop_screenshot_zoom first. After clicking, take a new screenshot and check it worked."
+)
+OLD_SCREEN = (
+    "(An older screenshot was here. Take a new one if you need to see the screen.)"
+)
+_VISION_WORDS = ("image", "vision", "multimodal", "image_url")
+
+
 def estimate_tokens(messages: Sequence[Mapping[str, Any]]) -> int:
-    return sum(len(json.dumps(m, ensure_ascii=False)) for m in messages) // 3 + 1
+    chars, images = 0, 0
+    for m in messages:
+        content = m.get("content")
+        if isinstance(content, list):
+            chars += len(json.dumps({k: v for k, v in m.items() if k != "content"}))
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "image_url":
+                    images += 1
+                elif isinstance(part, dict):
+                    chars += len(str(part.get("text", "")))
+        else:
+            chars += len(json.dumps(m, ensure_ascii=False))
+    return chars // 3 + images * IMAGE_TOKENS + 1
+
+
+def screen_message(seen: Sequence[tuple[str, str]]) -> dict[str, Any]:
+    """A user turn carrying the newest screenshots, words first (that helps aim)."""
+    tools = ", ".join(dict.fromkeys(name for name, _ in seen))
+    return {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": LOOK_TEXT.format(tools=tools)},
+            *(
+                {"type": "image_url", "image_url": {"url": url}}
+                for _, url in seen[-SCREEN_IMAGES:]
+            ),
+        ],
+    }
+
+
+def _has_image(message: Mapping[str, Any]) -> bool:
+    content = message.get("content")
+    return isinstance(content, list) and any(
+        isinstance(p, dict) and p.get("type") == "image_url" for p in content
+    )
+
+
+def drop_old_images(messages: list[dict[str, Any]]) -> None:
+    """Keep only the newest screenshot: old ones fill the model's memory for nothing."""
+    for message in messages:
+        if _has_image(message):
+            message["content"] = OLD_SCREEN
+
+
+def has_images(messages: Sequence[Mapping[str, Any]]) -> bool:
+    return any(_has_image(m) for m in messages)
+
+
+def is_vision_refusal(text: str) -> bool:
+    text = text.casefold()
+    return any(word in text for word in _VISION_WORDS)
 
 
 class OrbBrain:
@@ -182,6 +246,8 @@ class OrbBrain:
         self._clock = clock
         self._starter = starter
         self._started_server = False
+        self.vision: bool | None = None  # False once LM Studio says the model can't see
+        self._seen: list[tuple[str, str]] = []  # screenshots from this round's tools
         self._lock = threading.Lock()
 
     def _reach(self, send: Callable[[], httpx.Response]) -> httpx.Response:
@@ -283,6 +349,10 @@ class OrbBrain:
                 )
                 for call in calls:
                     self.history.append(self._run_call(call, reply))
+                if self._seen:
+                    drop_old_images(self.history)
+                    self.history.append(screen_message(self._seen))
+                    self._seen = []
             else:
                 final = self._complete(self._messages(), [])
                 reply.text = clean_reply(final.get("content") or "")
@@ -404,6 +474,16 @@ class OrbBrain:
                 f"Could not reach LM Studio at {self.base_url}: {exc}. "
                 "Open LM Studio and start its local server."
             ) from exc
+        if (
+            response.status_code == 400
+            and has_images(body["messages"])
+            and is_vision_refusal(response.text)
+        ):
+            # This model can't see pictures: carry on without them.
+            self.vision = False
+            drop_old_images(self.history)
+            drop_old_images(body["messages"])
+            return self._post(body)
         if response.status_code >= 400:
             raise RuntimeError(
                 f"LM Studio answered {response.status_code}: {response.text[:300]}"
@@ -426,7 +506,7 @@ class OrbBrain:
             elif name == LOAD_TOOLS_NAME:
                 result = self._load_tools(arguments.get("names"))
             else:
-                result = self.toolbox.call(name, arguments)
+                result = self._call_tool(name, arguments)
         except ValueError as exc:
             result = f"ERROR: the arguments for {name} were not valid JSON ({exc})."
         reply.tools_used.append(name)
@@ -439,6 +519,19 @@ class OrbBrain:
             "tool_call_id": str(call.get("id") or name),
             "content": result,
         }
+
+    def _call_tool(self, name: str, arguments: Mapping[str, Any]) -> str:
+        rich = getattr(self.toolbox, "call_rich", None)
+        if rich is None:
+            return self.toolbox.call(name, arguments)
+        result, images = rich(name, arguments)
+        if images and self.vision is False:
+            return result + (
+                "\n(This model cannot see pictures. Use desktop_ui_controls, "
+                "desktop_click_named and desktop_read_text instead.)"
+            )
+        self._seen.extend((name, url) for url in images)
+        return result
 
     def _index(self, shown: int) -> str:
         """Every tool's name (cheap: about 5 tokens each). Full descriptions are sent only
@@ -513,6 +606,8 @@ class OrbBrain:
     def _summarise(self, messages: Sequence[Mapping[str, Any]]) -> str:
         lines = []
         for m in messages:
+            if _has_image(m):
+                continue
             if m["role"] in {"user", "assistant"} and m.get("content"):
                 lines.append(f"{m['role'].upper()}: {m['content']}")
             elif m["role"] == "tool":

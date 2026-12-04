@@ -15,7 +15,13 @@ from free_claude_code.application.orb import (
     OrbStudio,
     select_tools,
 )
-from free_claude_code.application.orb.brain import clean_reply, thinking_of
+from free_claude_code.application.orb.brain import (
+    IMAGE_TOKENS,
+    OLD_SCREEN,
+    clean_reply,
+    estimate_tokens,
+    thinking_of,
+)
 from free_claude_code.application.orb.studio import SpeechInbox, bundled_skills
 from free_claude_code.application.orb.toolbox import load_server_specs
 
@@ -99,6 +105,7 @@ def test_stdio_client_lists_and_calls_tools_and_ignores_banner():
             "memory_resume",
             "weather_lookup",
             "desktop_click",
+            "desktop_screenshot",
         ]
         assert client.call_tool("weather_lookup", {"city": "Leeds"}) == "Sunny in Leeds"
         assert client.call_tool("desktop_click", {}) == "ERROR: no screen"
@@ -439,7 +446,7 @@ def test_brain_lists_every_tool_and_can_load_one_it_was_not_shown(toolbox):
     reply = brain.ask("hello there")
     first, second = lm.requests[0], lm.requests[1]
     system = first["messages"][0]["content"]
-    assert "All your tools (4 in total)" in system and "weather_lookup" in system
+    assert "All your tools (5 in total)" in system and "weather_lookup" in system
     offered = lambda body: {t["function"]["name"] for t in body["tools"]}  # noqa: E731
     assert "weather_lookup" not in offered(first) and "load_tools" in offered(first)
     assert "weather_lookup" in offered(second)
@@ -447,3 +454,58 @@ def test_brain_lists_every_tool_and_can_load_one_it_was_not_shown(toolbox):
     assert "weather_lookup" in loaded and "No tool called: nope" in loaded
     assert reply.text == "Sunny in Leeds, sir."
     assert reply.tools_used == ["load_tools", "weather_lookup"]
+
+
+def test_screenshots_reach_the_model_words_first_and_only_the_newest_is_kept(toolbox):
+    lm = FakeLmStudio(
+        [
+            tool_call("desktop_screenshot", {}),
+            tool_call("desktop_screenshot", {}, call_id="c2"),
+            {"content": "I can see the Save button, sir."},
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    assert brain.ask("what is on my screen").text == "I can see the Save button, sir."
+    second, third = lm.requests[1]["messages"], lm.requests[2]["messages"]
+    assert "[screenshot attached" in second[-2]["content"]
+    look = second[-1]["content"]
+    assert look[0]["type"] == "text" and "desktop_screenshot" in look[0]["text"]
+    assert look[1]["image_url"]["url"] == "data:image/jpeg;base64,U0hPVA1"
+    images = [m for m in third if isinstance(m.get("content"), list)]
+    assert len(images) == 1  # the older screenshot was swapped for a short note
+    assert images[0]["content"][1]["image_url"]["url"].endswith("U0hPVA2")
+    assert any(m.get("content") == OLD_SCREEN for m in third)
+
+
+def test_a_model_that_cannot_see_gets_told_to_use_named_controls(toolbox):
+    lm = FakeLmStudio(
+        [tool_call("desktop_screenshot", {}), {"content": "ok"}, {"content": "done"}]
+    )
+
+    def handler(request):
+        body = json.loads(request.content)
+        if any(isinstance(m.get("content"), list) for m in body.get("messages", [])):
+            return httpx.Response(400, text="Model does not support image input")
+        return lm.handler(request)
+
+    brain = OrbBrain(
+        base_url="http://127.0.0.1:1234/v1",
+        toolbox=toolbox,
+        skills="",
+        model="qwen",
+        http=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    brain.resumed = True
+    assert brain.ask("look at my screen").text == "ok"
+    assert brain.vision is False
+    assert "desktop_ui_controls" in brain._call_tool("desktop_screenshot", {})
+
+
+def test_a_screenshot_counts_as_one_picture_not_its_size():
+    big = {
+        "type": "image_url",
+        "image_url": {"url": "data:image/jpeg;base64," + "A" * 300_000},
+    }
+    message = {"role": "user", "content": [{"type": "text", "text": "look"}, big]}
+    assert estimate_tokens([message]) < IMAGE_TOKENS + 100

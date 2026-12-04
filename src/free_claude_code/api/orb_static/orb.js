@@ -25,12 +25,16 @@
   };
   const params = new URLSearchParams(location.search);
   let theme = THEMES[params.get("look")] || THEMES[store.get("look", "core")] || THEMES.core;
+  // Calm = less movement but still alive. Defaults to calm when Windows animations are off.
+  let calm = store.get("calmOrb", window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  let coreCleared = false;
   const coreCanvas = $("core");
   let coreOrb = null;
   function applyTheme() {
     const useCore = theme.style === "core" && window.FCCCoreOrb;
     coreCanvas.hidden = !useCore;
-    if (useCore && !coreOrb) coreOrb = window.FCCCoreOrb.createCoreOrb(coreCanvas);
+    if (useCore && !coreOrb) coreOrb = window.FCCCoreOrb.createCoreOrb(coreCanvas, { calm });
+    coreCleared = false;
     const root = document.documentElement.style;
     root.setProperty("--glow", theme.accent);
     root.setProperty("--bg1", theme.bg[0]); root.setProperty("--bg2", theme.bg[1]);
@@ -38,7 +42,7 @@
   applyTheme();
   const sparks = Array.from({ length: 70 }, () => ({ a: Math.random() * Math.PI * 2, r: 1 + Math.random() * 1.6, s: 0.1 + Math.random() * 0.5, z: Math.random() }));
   let state = "idle", level = 0, target = 0, t = 0, busy = false;
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = false;
   // It breathes: slow and calm at rest, quicker while thinking or listening (core-orb.js).
   const breathOf = window.jarvisBreath || ((tt) => 0.5 - 0.5 * Math.cos((tt % 6.2) / 6.2 * Math.PI * 2));
   let voiceOn = store.get("voiceOn", true);
@@ -47,12 +51,19 @@
 
   // ---------- orb drawing ----------
   function resize() {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = Math.min(1.25, window.devicePixelRatio || 1);   // the glow is soft: full resolution only costs speed
     canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   addEventListener("resize", resize); resize();
 
+  // A soft glow without shadowBlur (blur was the slowest part): a wide, faint copy of
+  // the line underneath, then the line itself.
+  function softStroke() {
+    const width = ctx.lineWidth, alpha = ctx.globalAlpha;
+    ctx.lineWidth = width * 5; ctx.globalAlpha = alpha * 0.18; ctx.stroke();
+    ctx.lineWidth = width; ctx.globalAlpha = alpha; ctx.stroke();
+  }
   let glowBreath = 0;
   function glowCore(cx, cy, rad, r, g, b) {
     rad *= 1 + 0.06 * glowBreath;
@@ -76,12 +87,18 @@
         i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
       }
       ctx.strokeStyle = `rgba(${r},${g},${b},${0.55 - ring * 0.08})`;
-      ctx.lineWidth = 1.4 + level * 2.2; ctx.shadowBlur = 18; ctx.shadowColor = `rgb(${r},${g},${b})`;
-      ctx.stroke();
+      ctx.lineWidth = 1.4 + level * 2.2; ctx.shadowBlur = 0; ctx.shadowColor = `rgb(${r},${g},${b})`;
+      softStroke();
     }
   }
-  function draw() {
-    t += 0.016;
+  let lastDraw = 0;
+  function draw(now) {
+    requestAnimationFrame(draw);
+    // 30 frames a second (20 when calm): smooth for an orb, and it leaves the GPU for the AI.
+    if (document.hidden || now - lastDraw < (calm ? 50 : 33)) return;
+    const dt = lastDraw ? Math.min(0.1, (now - lastDraw) / 1000) : 0.033;
+    lastDraw = now;
+    t += dt * (calm ? 0.6 : 1);
     if (state === "speaking") target = 0.35 + 0.65 * Math.abs(Math.sin(t * 7.3) * Math.sin(t * 3.1 + 1));
     else if (state === "thinking") target = 0.35 + 0.15 * Math.sin(t * 5);
     else if (state === "listening") target = 0.45 + 0.2 * Math.sin(t * 9);
@@ -90,14 +107,16 @@
     level += (target - level) * 0.12;
     glowBreath = breathOf(t, state) * (still ? 0.35 : 1);
     if (theme.style === "core" && coreOrb) {
-      ctx.clearRect(0, 0, innerWidth, innerHeight);
+      if (!coreCleared) { ctx.clearRect(0, 0, innerWidth, innerHeight); coreCleared = true; }   // once, not every frame
       coreOrb.setState(state === "error" ? "offline" : state);
       coreOrb.setLevel(audioLevel);
-      return requestAnimationFrame(draw);
+      return;
     }
     const [r, g, b] = theme.colors[state] || theme.colors.idle;
     const br = breathOf(t, state) * (still ? 0.35 : 1);
-    const w = innerWidth, h = innerHeight, cx = w / 2;
+    const w = innerWidth, h = innerHeight;
+    const chatW = document.body.classList.contains("chatting") && w > 760 ? $("chat").offsetWidth + 28 : 0;
+    const cx = (w - chatW) / 2;   // centred in the space beside the chat
     const cy = h * 0.44 + (still ? 0 : Math.sin(t * 0.45) * h * 0.008);   // floats a little
     const base = Math.min(w, h) * 0.17 * (1 + 0.05 * br);
     const spin = state === "thinking" ? 2.4 : 0.6;
@@ -114,7 +133,7 @@
       body.addColorStop(0.35, `rgba(${r},${g},${b},0.95)`);
       body.addColorStop(0.8, `rgba(${Math.round(r * 0.55)},${Math.round(g * 0.4)},${Math.round(b * 0.2)},0.95)`);
       body.addColorStop(1, "rgba(40,22,4,0.0)");
-      ctx.shadowBlur = 40 + level * 60; ctx.shadowColor = `rgb(${r},${g},${b})`;
+      ctx.shadowBlur = 0; ctx.shadowColor = `rgb(${r},${g},${b})`;
       ctx.fillStyle = body; ctx.beginPath(); ctx.arc(cx, cy, base * (0.9 + level * 0.08), 0, Math.PI * 2); ctx.fill();
       ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, base * (0.9 + level * 0.08), 0, Math.PI * 2); ctx.clip();
       for (let k = 0; k < 6; k++) {
@@ -129,12 +148,12 @@
         const rad = base * (1.05 + p.z * 0.9 + level * 0.4);
         const x = cx + Math.cos(p.a) * rad, y = cy + Math.sin(p.a) * rad * 0.92;
         ctx.fillStyle = `rgba(255,${200 + Math.round(p.z * 50)},120,${0.35 + 0.5 * (1 - p.z)})`;
-        ctx.shadowBlur = 8; ctx.shadowColor = "#ffcc55";
+        ctx.shadowBlur = 0; ctx.shadowColor = "#ffcc55";
         ctx.beginPath(); ctx.arc(x, y, p.r * (1 + level), 0, Math.PI * 2); ctx.fill();
       }
-      ctx.lineWidth = 1.2; ctx.strokeStyle = `rgba(${r},${g},${b},0.5)`; ctx.shadowBlur = 14;
-      ctx.beginPath(); ctx.arc(cx, cy, base * (1.25 + level * 0.25), t * spin, t * spin + Math.PI * 1.3); ctx.stroke();
-      ctx.beginPath(); ctx.arc(cx, cy, base * (1.38 + level * 0.3), -t * spin * 0.7, -t * spin * 0.7 + Math.PI * 0.8); ctx.stroke();
+      ctx.lineWidth = 1.2; ctx.strokeStyle = `rgba(${r},${g},${b},0.5)`; ctx.shadowBlur = 0;
+      ctx.beginPath(); ctx.arc(cx, cy, base * (1.25 + level * 0.25), t * spin, t * spin + Math.PI * 1.3); softStroke();
+      ctx.beginPath(); ctx.arc(cx, cy, base * (1.38 + level * 0.3), -t * spin * 0.7, -t * spin * 0.7 + Math.PI * 0.8); softStroke();
     } else if (theme.style === "rays") {
       for (let i = 0; i < 48; i++) {
         const a = (i / 48) * Math.PI * 2 + t * spin * 0.2;
@@ -143,30 +162,29 @@
         ctx.moveTo(cx + Math.cos(a) * base * 0.95, cy + Math.sin(a) * base * 0.95);
         ctx.lineTo(cx + Math.cos(a) * (base * 0.95 + len), cy + Math.sin(a) * (base * 0.95 + len));
         ctx.strokeStyle = `rgba(${r},${g},${b},${0.35 + level * 0.4})`; ctx.lineWidth = 2.2;
-        ctx.shadowBlur = 16; ctx.shadowColor = `rgb(${r},${g},${b})`; ctx.stroke();
+        ctx.shadowBlur = 0; ctx.shadowColor = `rgb(${r},${g},${b})`; softStroke();
       }
       glowCore(cx, cy, base * (0.95 + level * 0.15), r, g, b);
-      return requestAnimationFrame(draw);
+      return;
     } else if (theme.style === "sphere") {
-      ctx.lineWidth = 1; ctx.shadowBlur = 10; ctx.shadowColor = `rgb(${r},${g},${b})`;
+      ctx.lineWidth = 1; ctx.shadowBlur = 0; ctx.shadowColor = `rgb(${r},${g},${b})`;
       const R = base * (0.95 + level * 0.12);
       for (let k = 0; k < 9; k++) {                       // meridians
         const ph = (k / 9) * Math.PI + t * spin * 0.5;
         ctx.beginPath(); ctx.ellipse(cx, cy, Math.abs(Math.cos(ph)) * R, R, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${r},${g},${b},${0.25 + level * 0.3})`; ctx.stroke();
+        ctx.strokeStyle = `rgba(${r},${g},${b},${0.25 + level * 0.3})`; softStroke();
       }
       for (let k = 1; k < 6; k++) {                       // parallels
         const y = cy - R + (2 * R * k) / 6, half = Math.sqrt(Math.max(0, R * R - (y - cy) ** 2));
         ctx.beginPath(); ctx.ellipse(cx, y, half, half * 0.18, 0, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${r},${g},${b},0.3)`; ctx.stroke();
+        ctx.strokeStyle = `rgba(${r},${g},${b},0.3)`; softStroke();
       }
       glowCore(cx, cy, R * (0.45 + level * 0.25), r, g, b);
-      return requestAnimationFrame(draw);
+      return;
     } else {
       wobblyRings(cx, cy, base, r, g, b, 5, spin);
     }
     glowCore(cx, cy, base * (theme.style === "gold" ? 0.42 + level * 0.2 : 0.72 + level * 0.18), r, g, b);
-    requestAnimationFrame(draw);
   }
   requestAnimationFrame(draw);
 
@@ -458,6 +476,8 @@
   canvas.addEventListener("click", orbClick);
   coreCanvas.addEventListener("click", orbClick);
   addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!cancelSend()) stopSpeaking(); } });
+  $("calmOrb").checked = calm;
+  $("calmOrb").onchange = (e) => { calm = e.target.checked; store.set("calmOrb", calm); if (coreOrb) coreOrb.setCalm(calm); };
   $("wakeWord").checked = store.get("wakeWord", false);
   $("wakeWord").onchange = (e) => store.set("wakeWord", e.target.checked);
 

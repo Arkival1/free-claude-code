@@ -15,6 +15,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import IO, Any
 
+MAX_IMAGE_CHARS = 6_000_000  # a screenshot bigger than ~4.5 MB is left out
+
 PROTOCOL_VERSION = "2025-06-18"
 CLIENT_INFO = {"name": "fcc-jarvis-orb", "version": "1"}
 _CREATE_NO_WINDOW = 0x08000000
@@ -117,22 +119,41 @@ class McpStdioClient:
     def call_tool(
         self, name: str, arguments: Mapping[str, Any], *, timeout: float = 180.0
     ) -> str:
+        return self.call_tool_rich(name, arguments, timeout=timeout)[0]
+
+    def call_tool_rich(
+        self, name: str, arguments: Mapping[str, Any], *, timeout: float = 180.0
+    ) -> tuple[str, list[str]]:
+        """The tool's text, plus any pictures it returned (screenshots) as data URLs."""
         result = self.request(
             "tools/call", {"name": name, "arguments": dict(arguments)}, timeout=timeout
         )
         parts: list[str] = []
+        images: list[str] = []
         for item in result.get("content") or []:
             if not isinstance(item, dict):
                 continue
-            if item.get("type") == "text":
+            kind = item.get("type")
+            data = item.get("data")
+            if kind == "text":
                 parts.append(str(item.get("text", "")))
+            elif (
+                kind == "image"
+                and isinstance(data, str)
+                and 0 < len(data) <= MAX_IMAGE_CHARS
+            ):
+                mime = str(item.get("mimeType") or "image/jpeg")
+                if mime not in {"image/jpeg", "image/png", "image/webp"}:
+                    mime = "image/jpeg"
+                images.append(f"data:{mime};base64,{data}")
+                parts.append("[screenshot attached: look at it]")
             else:
-                parts.append(f"[{item.get('type', 'content')} omitted]")
+                parts.append(f"[{kind or 'content'} omitted]")
         structured = result.get("structuredContent")
         if not parts and structured is not None:
             parts.append(json.dumps(structured, ensure_ascii=False))
         text = "\n".join(parts).strip() or "(no output)"
-        return f"ERROR: {text}" if result.get("isError") else text
+        return (f"ERROR: {text}" if result.get("isError") else text), images
 
     def request(
         self,

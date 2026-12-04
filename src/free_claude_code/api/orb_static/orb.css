@@ -26,6 +26,7 @@ html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 
 @media (min-width: 761px) {
   body.chatting #caption, body.chatting #you, body.chatting #ask { left: calc((100vw - min(400px, 42vw) - 28px) / 2); }
   body.chatting #you { display: none; }
+  body.chatting #core { width: calc(100vw - min(400px, 42vw) - 28px); }
   body.chatting #caption { width: min(560px, calc(100vw - min(400px, 42vw) - 60px)); }
   body.chatting #ask { width: min(520px, calc(100vw - min(400px, 42vw) - 60px)); }
 }

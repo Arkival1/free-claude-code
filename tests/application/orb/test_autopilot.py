@@ -466,3 +466,37 @@ def test_too_long_wording():
     )
     assert _too_long("n_ctx exceeded")
     assert not _too_long("model crashed")
+
+
+def test_the_autopilot_shows_the_model_its_screenshots(tmp_path, monkeypatch):
+    jarvis = FakeJarvis()
+
+    def call_rich(name, args):
+        if name.endswith("desktop_screenshot"):
+            jarvis.calls.append(("desktop_screenshot", {}))
+            return "[screenshot attached: look at it]", ["data:image/jpeg;base64,QUJD"]
+        return jarvis.call(name, args), []
+
+    monkeypatch.setattr(jarvis, "call_rich", call_rich, raising=False)
+    bodies = []
+
+    def lm(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if len(bodies) == 1:
+            call = {
+                "id": "s",
+                "type": "function",
+                "function": {"name": "jarvis__desktop_screenshot", "arguments": "{}"},
+            }
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "", "tool_calls": [call]}}]},
+            )
+        return ScriptedLM()(request)
+
+    pilot, *_ = make(tmp_path, jarvis=jarvis, lm=lm)
+    pilot.work("run-1", "owner")
+    look = bodies[1]["messages"][-1]
+    assert look["role"] == "user" and look["content"][0]["type"] == "text"
+    assert look["content"][1]["image_url"]["url"] == "data:image/jpeg;base64,QUJD"

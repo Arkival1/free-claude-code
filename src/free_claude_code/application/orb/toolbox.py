@@ -201,22 +201,28 @@ class McpToolbox:
         return None
 
     def call(self, name: str, arguments: Mapping[str, Any]) -> str:
+        return self.call_rich(name, arguments)[0]
+
+    def call_rich(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> tuple[str, list[str]]:
+        """Like call, plus any screenshots the tool returned (data URLs for a vision model)."""
         with self._lock:
             self._ensure_started()
             server = self._owner.get(name)
             client = self._clients.get(server or "")
         if client is None:
-            return f"ERROR: there is no tool called {name}."
+            return f"ERROR: there is no tool called {name}.", []
         if not client.alive:
             with self._lock:
                 self._restart(server or "")
                 client = self._clients.get(server or "")
             if client is None:
-                return f"ERROR: the tool server for {name} is not running."
+                return f"ERROR: the tool server for {name} is not running.", []
         try:
-            return client.call_tool(name, arguments)
+            return client.call_tool_rich(name, arguments)
         except McpError as exc:
-            return f"ERROR: {exc}"
+            return f"ERROR: {exc}", []
 
     def reload(self) -> None:
         self.close()

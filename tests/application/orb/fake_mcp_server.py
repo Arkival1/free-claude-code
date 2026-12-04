@@ -24,6 +24,11 @@ TOOLS = [
         "description": "Click a button on the screen.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    {
+        "name": "desktop_screenshot",
+        "description": "Take a screenshot of the screen.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
 ]
 saved = []
 
@@ -53,6 +58,16 @@ for line in sys.stdin:
             text = "Owner's name is Spawn. Project: JARVIS orb."
         elif name == "weather_lookup":
             text = f"Sunny in {args.get('city')}"
+        elif name == "desktop_screenshot":
+            shots = saved.count("shot") + 1
+            saved.append("shot")
+            image = {
+                "type": "image",
+                "data": f"U0hPVA{shots}",
+                "mimeType": "image/jpeg",
+            }
+            send({"jsonrpc": "2.0", "id": rid, "result": {"content": [image]}})
+            continue
         else:
             send(
                 {
