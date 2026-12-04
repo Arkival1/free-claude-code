@@ -117,11 +117,11 @@ class OrbStudio:
             "model": brain.model if brain else None,
         }
 
-    def ask(self, text: str) -> OrbReply:
+    def ask(self, text: str, images: list[str] | None = None) -> OrbReply:
         self.state = "thinking"
         self.activity.note("Thinking about: " + text[:80], "orb")
         try:
-            reply = self.brain().ask(text)
+            reply = self.brain().ask(text, images=images or [])
             self.last_error = ""
             return reply
         except Exception as exc:

@@ -194,7 +194,13 @@ def drop_old_images(messages: list[dict[str, Any]]) -> None:
     """Keep only the newest screenshot: old ones fill the model's memory for nothing."""
     for message in messages:
         if _has_image(message):
-            message["content"] = OLD_SCREEN
+            words = [
+                str(p.get("text", ""))
+                for p in message["content"]
+                if isinstance(p, dict) and p.get("type") == "text"
+            ]
+            own = [w for w in words if not w.startswith("Here is the screen from")]
+            message["content"] = "\n".join([*own, OLD_SCREEN]) if own else OLD_SCREEN
 
 
 def has_images(messages: Sequence[Mapping[str, Any]]) -> bool:
@@ -302,7 +308,8 @@ class OrbBrain:
         return self.model
 
     # ---------- conversation ----------
-    def ask(self, text: str) -> OrbReply:
+    def ask(self, text: str, images: Sequence[str] = ()) -> OrbReply:
+        """One turn. images: screenshots sent with the message (data URLs), e.g. from the desktop orb."""
         with self._lock:
             try:
                 model = self.current_model()
@@ -315,7 +322,22 @@ class OrbBrain:
             if not self.resumed:
                 self.resumed = True
                 self._resume(text)
-            self.history.append({"role": "user", "content": text})
+            if images and self.vision is not False:
+                drop_old_images(self.history)
+                self.history.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": text},
+                            *(
+                                {"type": "image_url", "image_url": {"url": url}}
+                                for url in list(images)[-SCREEN_IMAGES:]
+                            ),
+                        ],
+                    }
+                )
+            else:
+                self.history.append({"role": "user", "content": text})
             compacted = self._compact_if_needed()
             reply = OrbReply(text="", compacted=compacted, model=model)
             fits = self._fitting_tools(text)
@@ -606,10 +628,17 @@ class OrbBrain:
     def _summarise(self, messages: Sequence[Mapping[str, Any]]) -> str:
         lines = []
         for m in messages:
-            if _has_image(m):
-                continue
-            if m["role"] in {"user", "assistant"} and m.get("content"):
-                lines.append(f"{m['role'].upper()}: {m['content']}")
+            content = m.get("content")
+            if isinstance(
+                content, list
+            ):  # words sent with a screenshot: keep the words
+                content = " ".join(
+                    str(p.get("text", ""))
+                    for p in content
+                    if isinstance(p, dict) and p.get("type") == "text"
+                )
+            if m["role"] in {"user", "assistant"} and content:
+                lines.append(f"{m['role'].upper()}: {content}")
             elif m["role"] == "tool":
                 lines.append(f"TOOL RESULT: {str(m.get('content'))[:400]}")
         transcript = "\n".join(lines)[-24_000:]

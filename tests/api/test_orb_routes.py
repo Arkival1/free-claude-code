@@ -26,8 +26,9 @@ class FakeBrain(OrbBrain):
         )
         self.asked = []
 
-    def ask(self, text: str) -> OrbReply:
+    def ask(self, text: str, images=()) -> OrbReply:
         self.asked.append(text)
+        self.images = list(images)
         self.history.append({"role": "user", "content": text})
         return OrbReply(
             text=f"You said {text}", tools_used=["memory_recall"], model="m"
@@ -122,7 +123,7 @@ def test_orb_chat_models_and_memory_endpoints():
 def test_orb_chat_errors_are_reported_plainly():
     app, brain = app_with_fake_brain()
 
-    def broken(_text):
+    def broken(_text, images=()):
         raise RuntimeError("Could not reach LM Studio. Open LM Studio.")
 
     brain.ask = broken
@@ -471,3 +472,20 @@ def test_orb_history_shows_the_chat_after_a_reload():
     assert [m["text"] for m in shown["log"]] == ["hi", "Hello"]
     remote = TestClient(app, base_url="http://127.0.0.1", client=("10.0.0.9", 5000))
     assert remote.get("/orb/api/history").status_code == 403
+
+
+def test_orb_chat_can_carry_a_screenshot_from_the_desktop_orb():
+    app, brain = app_with_fake_brain()
+    client = local_client(app)
+    shot = "data:image/jpeg;base64,QUJD"
+    assert (
+        client.post(
+            "/orb/api/chat", json={"text": "what do you think", "image": shot}
+        ).status_code
+        == 200
+    )
+    assert brain.images == [shot]
+    bad = client.post(
+        "/orb/api/chat", json={"text": "x", "image": "javascript:alert(1)"}
+    )
+    assert bad.status_code == 422

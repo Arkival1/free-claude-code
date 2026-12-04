@@ -62,6 +62,12 @@ _ORB_ASSETS = frozenset({"orb.css", "orb.js", "core-orb.js", "sites.css", "sites
 
 class OrbChatPayload(BaseModel):
     text: str = Field(min_length=1, max_length=20_000)
+    # A screenshot sent with the message (the desktop orb's "What do you think?" and Rec).
+    image: str | None = Field(
+        default=None,
+        max_length=8_000_000,
+        pattern=r"^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$",
+    )
 
 
 class OrbSayPayload(BaseModel):
@@ -266,7 +272,9 @@ async def orb_chat(payload: OrbChatPayload, request: Request) -> dict[str, objec
     require_loopback_admin(request)
     studio = orb_studio(request)
     try:
-        reply = await asyncio.to_thread(studio.ask, payload.text.strip())
+        reply = await asyncio.to_thread(
+            studio.ask, payload.text.strip(), [payload.image] if payload.image else []
+        )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {

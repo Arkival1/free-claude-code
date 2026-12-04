@@ -7,4 +7,6 @@ worked. Failed twice? Change method. Dropdowns: down + enter. Scrolling: page_do
 Search any engine or site: browser_search(query, site) gives you the results; website_read(url) reads one.
 Shops and sites that block robots (Amazon, eBay...): browser_search(query, "amazon"), then desktop_read_page()
 reads the results on screen; click a product with desktop_click_named("<its name>"), then read again.
+New or tricky app: app_notes(app) first (what worked before); afterwards app_note_add(app, worked|failed|idea, text).
+Something the owner taught you by showing you (desktop orb Rec): lesson_list(task), then read its how_to note.
 Full guide: skills_read("mouse_and_search"). Never buy, download, install or log in without the owner.

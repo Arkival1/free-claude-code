@@ -509,3 +509,24 @@ def test_a_screenshot_counts_as_one_picture_not_its_size():
     }
     message = {"role": "user", "content": [{"type": "text", "text": "look"}, big]}
     assert estimate_tokens([message]) < IMAGE_TOKENS + 100
+
+
+def test_a_message_with_a_screenshot_shows_it_and_keeps_the_words_later(toolbox):
+    lm = FakeLmStudio(
+        [{"content": "Close the cookie banner first, sir."}, {"content": "ok"}]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    brain.ask("what do you think", images=["data:image/jpeg;base64,U0NSRUVO"])
+    sent = lm.requests[0]["messages"][-1]["content"]
+    assert sent[0] == {"type": "text", "text": "what do you think"}
+    assert sent[1]["image_url"]["url"].endswith("U0NSRUVO")
+    brain.ask("and now?", images=["data:image/jpeg;base64,TkVX"])
+    second = lm.requests[1]["messages"]
+    old = [
+        m
+        for m in second
+        if isinstance(m.get("content"), str) and OLD_SCREEN in m["content"]
+    ]
+    assert old and old[0]["content"].startswith("what do you think")
+    assert brain.log[0]["text"] == "what do you think"
