@@ -120,7 +120,7 @@ SAVE_AT = (
 # The same tool with the same arguments, back to back: twice is a loop. Looking again (a new
 # screenshot, a status check) is normal after an action, and allowed a few times in a row.
 REPEATS_ALLOWED = 1
-LOOK_REPEATS_ALLOWED = 3
+LOOK_REPEATS_ALLOWED = 6  # e.g. job_status while a self-check runs
 LOOK_WORDS = ("screenshot", "status", "wait", "read_page", "screen_info", "list")
 STOP_LOOPING = (
     "(You are going round in circles. Stop using tools and stop thinking it over: answer the "
@@ -149,6 +149,11 @@ _SIMPLE_WORDS = re.compile(
     re.I,
 )
 SEARCH_WORDS = ("search", "light_research", "research_learn")
+# "light research with test": searches, then a self-check job of 5 questions + 5 tests (a few minutes).
+CHECKED = re.compile(
+    r"\b(with (a )?(self[- ]?)?tests?|checked|self[- ]?check|quiz)\b", re.I
+)
+CHECKED_SECONDS = 600
 DECIDE_NOW = (
     "(Enough thinking for this step. Decide now: call the one tool you need next, or answer "
     "the owner. /no_think)"
@@ -488,6 +493,13 @@ class OrbBrain:
             stuck = False
             level = effort_for(text)
             self.effort = EFFORT[level]
+            if CHECKED.search(
+                text
+            ):  # waits for the self-check's score before answering
+                self.effort = {
+                    **self.effort,
+                    "seconds": max(self.effort["seconds"], CHECKED_SECONDS),
+                }
             self._stop.clear()
             started = time.monotonic()
             searched: list[set[str]] = []

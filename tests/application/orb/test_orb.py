@@ -744,3 +744,14 @@ def test_time_limit_and_stop_end_the_message_with_an_answer(toolbox, monkeypatch
     monkeypatch.setattr(lm, "handler", press_stop)
     reply = brain.ask("weather in york")
     assert reply.text.startswith("Stopped, sir.") and "weather_lookup" in reply.text
+
+
+def test_light_research_with_test_gets_time_to_wait_for_its_score(toolbox):
+    lm = FakeLmStudio([{"content": "ok"}])
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    brain.ask("light research with test: best usb c hub")
+    assert (
+        brain.effort["seconds"] == 600
+        and brain.effort["step"] == EFFORT["simple"]["step"]
+    )

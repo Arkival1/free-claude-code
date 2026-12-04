@@ -9,4 +9,6 @@ JARVIS studies it while the PC is idle. Transcripts say who is talking (Speaker 
 transcript_rename_speaker when you hear a name.
 "Light research X" (or quick research) is answered NOW, not as a workflow: call light_research(question, level)
 (level low, medium or high; high is the default), then answer from its findings with the sources.
+"Light research WITH TEST X" (or checked): light_research(question, check=true): 5 searches, then a self-check of
+5 questions + 5 tests runs as a job; wait with job_status, then answer with the findings and the score (pass mark 75).
 Not sure which tool fits a request? Call tool_finder(request) first, then call the tool it names.
