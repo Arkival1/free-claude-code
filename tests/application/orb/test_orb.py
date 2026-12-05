@@ -20,6 +20,7 @@ from free_claude_code.application.orb.brain import (
     EFFORT,
     IMAGE_TOKENS,
     OLD_SCREEN,
+    OUT_OF_STEPS,
     STOP_LOOPING,
     TIME_UP,
     clean_reply,
@@ -743,7 +744,8 @@ def test_time_limit_and_stop_end_the_message_with_an_answer(toolbox, monkeypatch
 
     monkeypatch.setattr(lm, "handler", press_stop)
     reply = brain.ask("weather in york")
-    assert reply.text.startswith("Stopped, sir.") and "weather_lookup" in reply.text
+    # the tool it chose while Stop was pressed never ran
+    assert reply.text == "Stopped, sir."
 
 
 def test_light_research_with_test_gets_time_to_wait_for_its_score(toolbox):
@@ -818,3 +820,177 @@ def test_asking_for_the_score_turns_on_light_researchs_test():
         ("light_research", {"question": "Godot coyote time", "check": True})
     ]
     assert not CHECKED.search("light research on cats")
+
+
+def _search_tools(box, names):
+    base = McpToolbox.tools(box)
+    box.call_rich = lambda name, args: (f"results from {name}", [])
+    box.tools = lambda: [
+        *base,
+        *(
+            {"name": n, "description": "Search", "inputSchema": {"type": "object"}}
+            for n in names
+        ),
+    ]
+
+
+def test_looking_on_the_pc_first_then_the_web_is_research_not_a_loop(toolbox):
+    lm = FakeLmStudio(
+        [
+            tool_call("research_settings", {}, "a"),
+            tool_call("knowledge_search", {"query": "godot coyote time"}, "b"),
+            tool_call("offline_search", {"query": "godot coyote time"}, "c"),
+            tool_call("browser_search", {"query": "godot coyote time"}, "d"),
+            tool_call("browser_search", {"query": "coyote time godot"}, "e"),
+            {"content": "Coyote time is a short grace period, sir."},
+        ]
+    )
+    _search_tools(
+        toolbox,
+        ["research_settings", "knowledge_search", "offline_search", "browser_search"],
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    brain.ask("search godot coyote time")
+    assert reply_tool(lm, 4) == "results from browser_search"  # local first, then web
+    assert reply_tool(lm, 5).startswith(
+        "NOT RUN: you already searched for almost the same words"
+    )  # the same place twice is still a loop
+
+
+def test_web_searches_are_still_capped(toolbox):
+    lm = FakeLmStudio(
+        [
+            *(
+                tool_call("browser_search", {"query": topic}, topic)
+                for topic in ("usb hubs", "laptop stands", "desk lamps", "web cams")
+            ),
+            {"content": "ok"},
+        ]
+    )
+    _search_tools(toolbox, ["browser_search"])
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    brain.ask("search for desk gear")  # simple: 3 web searches
+    assert reply_tool(lm, 4).startswith("NOT RUN: that is enough searching on the web")
+
+
+def test_stop_also_stops_the_rest_of_the_step(toolbox):
+    calls = [
+        {
+            "id": f"c{i}",
+            "type": "function",
+            "function": {"name": "weather_lookup", "arguments": f'{{"city": "C{i}"}}'},
+        }
+        for i in range(3)
+    ]
+    lm = FakeLmStudio([{"content": "", "tool_calls": calls}])
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    ran = []
+    real = toolbox.call_rich
+
+    def call(name, args):
+        ran.append(args)
+        brain.stop()  # the owner presses Stop during the first tool
+        return real(name, args)
+
+    toolbox.call_rich = call
+    assert brain.ask("weather in three cities").text.startswith("Stopped, sir.")
+    assert len(ran) == 1
+    answers = [m for m in brain.history if m["role"] == "tool"]
+    stopped = "NOT RUN: the owner pressed Stop."
+    assert [m["content"] for m in answers[1:]] == [stopped, stopped]
+
+
+def test_a_long_talk_is_summarised_whole_not_just_its_end(toolbox):
+    lm = FakeLmStudio([{"content": f"summary {i}"} for i in range(5)])
+    brain = make_brain(lm, toolbox, model="qwen")
+    old = [{"role": "user", "content": "My dog is called Biscuit."}]
+    for i in range(60):
+        old += [
+            {"role": "user", "content": f"question {i} " + "x" * 400},
+            {"role": "assistant", "content": "answer " + "y" * 400},
+        ]
+    summary = brain._summarise(old)
+    assert "Biscuit" in lm.requests[0]["messages"][-1]["content"]
+    assert summary == "summary 0\n\nsummary 1\n\nsummary 2"
+
+
+def test_time_up_is_kept_when_memory_fills_on_the_last_step(toolbox):
+    lm = FakeLmStudio(
+        [
+            {"_status": 400, "_text": "context length exceeded"},
+            {"content": "summary"},
+            {"content": "Here is what I found, sir."},
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    brain.history = [{"role": "user", "content": "hi"}]
+    brain._turn = brain.history[0]
+    nudge = {"role": "user", "content": TIME_UP}
+    brain._complete([*brain._messages(), nudge], [])
+    assert lm.requests[-1]["messages"][-1]["content"] == TIME_UP
+
+
+def test_the_same_words_on_two_web_tools_is_still_a_loop(toolbox):
+    lm = FakeLmStudio(
+        [
+            tool_call("light_research", {"question": "godot coyote time"}, "a"),
+            tool_call("browser_search", {"query": "godot coyote time"}, "b"),
+            {"content": "ok"},
+        ]
+    )
+    _search_tools(toolbox, ["light_research", "browser_search"])
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    brain.ask("search godot coyote time")
+    assert reply_tool(lm, 2).startswith(
+        "NOT RUN: you already searched for almost the same words (light_research)"
+    )
+
+
+def _weather_steps(n):
+    return [
+        tool_call("weather_lookup", {"city": f"City{i}"}, f"w{i}") for i in range(n)
+    ]
+
+
+def test_a_long_job_gets_more_steps_and_is_not_called_a_loop(toolbox):
+    lm = FakeLmStudio([*_weather_steps(10), {"content": "All ten done, sir."}])
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    reply = brain.ask("check the weather in ten cities then report each one")
+    assert reply.text == "All ten done, sir."
+    assert all(
+        STOP_LOOPING not in str(m.get("content"))
+        for r in lm.requests
+        for m in r["messages"]
+    )
+
+
+def test_running_out_of_steps_asks_for_a_full_report_not_a_loop_warning(toolbox):
+    lm = FakeLmStudio([*_weather_steps(8), {"content": "Step 1 ... step 8, sir."}])
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    reply = brain.ask("weather please")  # simple: 8 steps
+    assert reply_tool(lm, len(lm.requests) - 1) == OUT_OF_STEPS
+    assert reply.text == "Step 1 ... step 8, sir."
+
+
+def test_every_summary_part_keeps_a_share_of_the_in_session_memory(toolbox):
+    lm = FakeLmStudio([{"content": f"summary {i} " + "z" * 3000} for i in range(5)])
+    brain = make_brain(lm, toolbox, model="qwen")
+    old = [{"role": "user", "content": "My dog is called Biscuit."}]
+    for i in range(60):
+        old += [
+            {"role": "user", "content": f"question {i} " + "x" * 400},
+            {"role": "assistant", "content": "answer " + "y" * 400},
+        ]
+    turn = {"role": "user", "content": "and now?"}
+    brain.history, brain._turn = [*old, turn], turn
+    assert brain._compact_older_turns(force=True)
+    assert "summary 0" in brain.memory_note  # the part with Biscuit is not pushed out
+    assert "summary 2" in brain.memory_note
+    assert len(brain.memory_note) <= 3500

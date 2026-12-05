@@ -576,3 +576,104 @@ def test_older_steps_are_saved_to_obsidian_before_they_are_trimmed(
     assert any(
         e["event"] == "saved older steps to Obsidian" for e in pilot.journal_tail(30)
     )
+
+
+def scripted(steps):
+    """LM Studio answers from a list: (name, args) makes a tool call, ("text", s) writes text."""
+    bodies = []
+
+    def lm(request):
+        bodies.append(json.loads(request.content))
+        kind, value = steps.pop(0) if steps else ("text", "done")
+        if kind == "text":
+            message = {"content": value}
+        else:
+            message = {
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": str(len(bodies)),
+                        "type": "function",
+                        "function": {
+                            "name": f"jarvis__{kind}",
+                            "arguments": json.dumps(value),
+                        },
+                    }
+                ],
+            }
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    return lm, bodies
+
+
+WRITE = ("workspace_write", {"file": "P/00 Plan.md", "content": "plan"})
+DONE = ("workflow_done", {"summary": "planned"})
+
+
+def test_a_tool_call_written_inside_think_still_runs_while_working_alone(tmp_path):
+    call = json.dumps({"name": "jarvis__workspace_write", "arguments": WRITE[1]})
+    lm, _ = scripted(
+        [("text", f"<think>I will save it <tool_call>{call}</tool_call></think>"), DONE]
+    )
+    pilot, jarvis, *_ = make(tmp_path, lm=lm)
+    assert pilot.work("run-1", "owner") == "advanced"
+    assert ("workspace_write", WRITE[1]) in jarvis.calls
+
+
+def test_reworded_searches_while_working_alone_are_refused(tmp_path):
+    lm, bodies = scripted(
+        [
+            ("research_search", {"topic": "godot coyote time"}),
+            ("research_search", {"topic": "coyote time godot"}),
+            ("research_search", {"topic": "godot coyote time platformer"}),
+            WRITE,
+            DONE,
+        ]
+    )
+    pilot, jarvis, *_ = make(tmp_path, lm=lm)
+    assert pilot.work("run-1", "owner") == "advanced"
+    assert [c for c in jarvis.calls if c[0] == "research_search"] == [
+        ("research_search", {"topic": "godot coyote time"})
+    ]
+    assert bodies[2]["messages"][-1]["content"].startswith(
+        "NOT RUN: you already searched for almost the same words"
+    )
+
+
+def test_a_stage_attempt_has_a_time_limit(tmp_path):
+    now = [0.0]
+
+    def timer():
+        now[0] += 600.0  # every look at the clock: 10 minutes later
+        return now[0]
+
+    lm, bodies = scripted(
+        [("research_search", {"topic": f"topic {i}"}) for i in range(40)]
+    )
+    pilot, jarvis, *_ = make(tmp_path, lm=lm, timer=timer)
+    assert pilot.work("run-1", "owner") == "retry"
+    assert len(bodies) < 5
+    assert jarvis.calls[-1] == (
+        "workflow_done",
+        {"run_id": "run-1", "summary": "ran out of time for this attempt"},
+    )
+
+
+def test_jarvis_own_clicks_do_not_count_as_the_owner_coming_back(tmp_path):
+    now = [1000.0]
+    idle = [20 * 60.0]
+    pilot, *_ = make(tmp_path, timer=lambda: now[0])
+    pilot._idle = lambda: idle[0]
+    pilot._run_call(
+        {
+            "id": "1",
+            "type": "function",
+            "function": {"name": "jarvis__desktop_click", "arguments": "{}"},
+        },
+        "run-1",
+    )
+    now[0] += 5.0
+    idle[0] = 4.9  # Windows: last input 4.9 s ago, which was JARVIS's own click
+    assert pilot.study_allowed() == (True, "")
+    idle[0] = 0.5  # someone moved the mouse after the click: the owner
+    assert pilot.study_allowed() == (False, "you are using the PC")

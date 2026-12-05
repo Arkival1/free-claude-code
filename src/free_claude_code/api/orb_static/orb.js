@@ -396,6 +396,7 @@
         const p = (await api("/orb/api/status")).progress || {};
         if (p.step) line += ` · step ${p.step}`;
         if (p.last_tool) line += ` · used ${p.last_tool}`;
+        if (p.saving) line += ` · ${p.saving}`;
         if (p.searches) line += ` · ${p.searches} search${p.searches > 1 ? "es" : ""}`;
         if (p.effort) line += ` · ${p.effort} task`;
       } catch { /* keep the timer going */ }

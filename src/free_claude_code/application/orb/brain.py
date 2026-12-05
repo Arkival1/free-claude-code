@@ -24,7 +24,7 @@ from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
 from .toolbox import ALWAYS_TOOL_PATTERNS, openai_tool, select_tools
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
-MAX_TOOL_ROUNDS = 8
+MAX_TOOL_ROUNDS = 8  # steps for a simple message; see EFFORT["rounds"]
 TOOL_RESULT_CHARS = 6000
 MEMORY_NOTE_CHARS = 3500
 LOAD_TOOLS_NAME = "load_tools"
@@ -163,6 +163,8 @@ class OrbReply:
     thinking: str = ""
 
 
+SUMMARY_CHUNK = 24_000  # characters of old talk the model summarises in one go
+SUMMARY_CHUNKS = 5  # at most this many pieces: more than a whole 50K memory holds
 SAVE_AT = (
     0.8  # save to Obsidian when the model's memory is 80% full (before it overflows)
 )
@@ -180,11 +182,24 @@ _SENTENCE = re.compile(r"[^.!?\n]{25,}[.!?\n]")
 
 # How hard to think, by how complicated the message is (the owner: "depends how complicated").
 # step: room for each step (thinking + the next tool call); final: room for the answer;
-# seconds: the time limit for the whole message; searches: searches allowed for one message.
+# seconds: the time limit for the whole message; searches: searches allowed for one message;
+# rounds: tool steps for one message (a 5-step job with 2 tools a step needs 10).
 EFFORT = {
-    "simple": {"step": 900, "final": 2500, "seconds": 180, "searches": 3},
-    "normal": {"step": 1800, "final": 4000, "seconds": 360, "searches": 4},
-    "complex": {"step": 3500, "final": 8000, "seconds": 900, "searches": 6},
+    "simple": {"step": 900, "final": 2500, "seconds": 180, "searches": 3, "rounds": 8},
+    "normal": {
+        "step": 1800,
+        "final": 4000,
+        "seconds": 360,
+        "searches": 4,
+        "rounds": 12,
+    },
+    "complex": {
+        "step": 3500,
+        "final": 8000,
+        "seconds": 900,
+        "searches": 6,
+        "rounds": 16,
+    },
 }
 _COMPLEX_WORDS = re.compile(
     r"\b(build|code|program|script|debug|design|plan|compare|analy[sz]e|strategy|explain why|"
@@ -198,6 +213,17 @@ _SIMPLE_WORDS = re.compile(
     re.I,
 )
 SEARCH_WORDS = ("search", "light_research", "research_learn")
+# "research" contains "search", but this one only reads the research settings.
+NOT_A_SEARCH = ("research_settings",)
+# Searches on this PC (documents, offline Wikipedia, notes, memory): research looks here first,
+# so they never use up the web searches allowed for one message.
+LOCAL_SEARCHES = (
+    "knowledge_search",
+    "offline_search",
+    "note_search",
+    "chat_memory_search",
+    "obsidian_memory_search",
+)
 # "light research with test": searches, then a self-check job of 5 questions + 5 tests (a few minutes).
 CHECKED = re.compile(
     r"\b(with (a )?(self[- ]?)?tests?|checked|self[- ]?check|quiz|(the |a )?score)\b",
@@ -207,6 +233,11 @@ CHECKED_SECONDS = 600
 DECIDE_NOW = (
     "(Enough thinking for this step. Decide now: call the one tool you need next, or answer "
     "the owner. /no_think)"
+)
+OUT_OF_STEPS = (
+    "(You have used all the steps for this message. Stop using tools and report to the owner "
+    "now: each step you did and its result, then in one line what is still left to do. "
+    "/no_think)"
 )
 TIME_UP = (
     "(Time is up for this message. Answer the owner now with what you have found, and say in "
@@ -232,6 +263,51 @@ def search_words(arguments: Mapping[str, Any]) -> set[str]:
     return {
         w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words
     }  # review = reviews
+
+
+def _is_local(tool: str) -> bool:
+    return tool.endswith(LOCAL_SEARCHES)
+
+
+def search_refusal(
+    call: Mapping[str, Any],
+    name: str,
+    searched: list[tuple[str, set[str]]],
+    limit: int,
+) -> str:
+    """One search guard for the chat and the autopilot. A loop is: almost the same words
+    again with the same local tool, or again on the web with any web tool; or more than
+    `limit` searches on the web (and, separately, on this PC). Looking in each local store
+    (documents, offline packs, notes) and then on the web for the same words is research,
+    not a loop. Searches that run are added to `searched`; refused ones are not."""
+    if name.endswith(NOT_A_SEARCH) or not any(w in name for w in SEARCH_WORDS):
+        return ""
+    raw = (call.get("function") or {}).get("arguments") or "{}"
+    try:
+        args = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    except ValueError, TypeError:
+        return ""
+    words = search_words(args if isinstance(args, dict) else {})
+    local = _is_local(name)
+    for tool, earlier in searched:
+        same = bool(words and earlier) and (
+            len(words & earlier) / len(words | earlier) >= 0.6
+        )
+        if same and (tool == name or not (local or _is_local(tool))):
+            return (
+                "NOT RUN: you already searched for almost the same words "
+                f"({tool}); the results are above. Read one result (website_read), "
+                + ("try a different source" if local else "use different words")
+                + ", or answer."
+            )
+    if sum(_is_local(tool) == local for tool, _ in searched) >= limit:
+        where = "on this PC" if local else "on the web"
+        return (
+            f"NOT RUN: that is enough searching {where} for this message. Answer the owner "
+            "now from the results you have, and say what you could not find."
+        )
+    searched.append((name, words))
+    return ""
 
 
 def looping(text: str, times: int = 3) -> bool:
@@ -552,7 +628,7 @@ class OrbBrain:
                 }
             self._stop.clear()
             started = time.monotonic()
-            searched: list[set[str]] = []
+            searched: list[tuple[str, set[str]]] = []
             self.progress = {
                 "started": time.time(),
                 "effort": level,
@@ -561,7 +637,7 @@ class OrbBrain:
                 "searches": 0,
             }
             closing = STOP_LOOPING
-            for _ in range(MAX_TOOL_ROUNDS):
+            for _ in range(self.effort.get("rounds", MAX_TOOL_ROUNDS)):
                 if self._stop.is_set():
                     used = ", ".join(dict.fromkeys(reply.tools_used))
                     reply.text = "Stopped, sir." + (
@@ -602,6 +678,15 @@ class OrbBrain:
                         else REPEATS_ALLOWED
                     )
                     name = str((call.get("function") or {}).get("name") or "")
+                    if self._stop.is_set():  # the owner pressed Stop: run nothing more
+                        self.history.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": str(call.get("id") or name),
+                                "content": "NOT RUN: the owner pressed Stop.",
+                            }
+                        )
+                        continue
                     refusal = self._search_refusal(call, name, searched)
                     if in_a_row > allowed:
                         stuck = stuck or in_a_row > allowed + 1
@@ -624,6 +709,8 @@ class OrbBrain:
                 reply.compacted = self._make_room() or reply.compacted
                 if stuck:
                     break
+            else:  # every step used, no loop: ask for a full report, not a 4-line one
+                closing = OUT_OF_STEPS
             if not reply.text:
                 nudge = {"role": "user", "content": closing}
                 final = self._complete([*self._messages(), nudge], [])
@@ -649,33 +736,11 @@ class OrbBrain:
         self._stop.set()
 
     def _search_refusal(
-        self, call: Mapping[str, Any], name: str, searched: list[set[str]]
+        self, call: Mapping[str, Any], name: str, searched: list[tuple[str, set[str]]]
     ) -> str:
-        """Searching again for almost the same words, or too many searches for one message,
-        is a loop: refuse it and say what to do instead."""
-        if not any(w in name for w in SEARCH_WORDS):
-            return ""
-        raw = (call.get("function") or {}).get("arguments") or "{}"
-        try:
-            args = json.loads(raw) if isinstance(raw, str) else dict(raw)
-        except ValueError, TypeError:
-            return ""
-        words = search_words(args if isinstance(args, dict) else {})
-        for earlier in searched:
-            if words and earlier and len(words & earlier) / len(words | earlier) >= 0.6:
-                return (
-                    "NOT RUN: you already searched for almost the same words; the results are "
-                    "above. Do not search again: read one result (website_read), try a different "
-                    "source (knowledge_search, offline_search, browser_search), or answer."
-                )
-        if len(searched) >= self.effort["searches"]:
-            return (
-                "NOT RUN: that is enough searching for this message. Answer the owner now from "
-                "the results you have, and say what you could not find."
-            )
-        searched.append(words)
+        refusal = search_refusal(call, name, searched, self.effort["searches"])
         self.progress["searches"] = len(searched)
-        return ""
+        return refusal
 
     @staticmethod
     def _call_key(call: Mapping[str, Any]) -> str:
@@ -787,7 +852,9 @@ class OrbBrain:
             # Memory full after all: save the older part to Obsidian now and try once more.
             self._make_room(force=True)
             body["messages"] = self._messages() + [
-                m for m in messages[-1:] if m.get("content") == STOP_LOOPING
+                m
+                for m in messages[-1:]
+                if m.get("content") in (STOP_LOOPING, TIME_UP, DECIDE_NOW, OUT_OF_STEPS)
             ]
             message, finish = self._post(body)
         if finish == "length" and not message.get("tool_calls"):
@@ -997,9 +1064,11 @@ class OrbBrain:
         if cut <= 0:
             return False
         old, self.history = self.history[:cut], self.history[cut:]
-        summary = self._summarise(old)
-        self._offload(summary)
-        self._remember(summary)
+        parts = self._summarise_parts(old)
+        self._offload("\n\n".join(parts))  # Obsidian keeps every part whole
+        # each part gets a fair share of the note (2 characters for each gap between parts)
+        share = MEMORY_NOTE_CHARS // len(parts) - 2
+        self._remember("\n\n".join(part[:share] for part in parts))
         return True
 
     def _squeeze_this_turn(self) -> bool:
@@ -1033,6 +1102,9 @@ class OrbBrain:
         return users[len(users) // 2]
 
     def _summarise(self, messages: Sequence[Mapping[str, Any]]) -> str:
+        return "\n\n".join(self._summarise_parts(messages))
+
+    def _summarise_parts(self, messages: Sequence[Mapping[str, Any]]) -> list[str]:
         lines = []
         for m in messages:
             content = m.get("content")
@@ -1048,7 +1120,21 @@ class OrbBrain:
                 lines.append(f"{m['role'].upper()}: {content}")
             elif m["role"] == "tool":
                 lines.append(f"TOOL RESULT: {str(m.get('content'))[:400]}")
-        transcript = "\n".join(lines)[-24_000:]
+        transcript = "\n".join(lines)
+        pieces = [
+            transcript[i : i + SUMMARY_CHUNK]
+            for i in range(0, len(transcript), SUMMARY_CHUNK)
+        ][-SUMMARY_CHUNKS:] or [transcript]
+        parts = []
+        for n, piece in enumerate(pieces, 1):
+            self.progress["saving"] = (
+                f"saving older talk to Obsidian ({n} of {len(pieces)})"
+            )
+            parts.append(self._summarise_text(piece))
+        self.progress.pop("saving", None)
+        return parts
+
+    def _summarise_text(self, transcript: str) -> str:
         prompt = [
             {
                 "role": "system",

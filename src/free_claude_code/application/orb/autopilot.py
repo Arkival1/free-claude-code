@@ -34,12 +34,22 @@ from .brain import (
     has_images,
     is_vision_refusal,
     screen_message,
+    search_refusal,
+    text_tool_calls,
+    thinking_of,
     tool_text,
 )
 from .toolbox import openai_tool, select_tools
 
 MAX_ROUNDS = 40  # model turns per stage attempt before asking JARVIS to check the stage
 MAX_NUDGES = 3
+# One stage attempt: after this, JARVIS checks what is done and tries again later.
+STAGE_SECONDS = 20 * 60
+# Web searches for one stage attempt (searches on this PC have their own 8).
+STAGE_SEARCHES = 8
+# Windows counts JARVIS's own clicks and keys as "the PC is in use". Input no later than this
+# many seconds after his own desktop action is his, not the owner's.
+OWN_INPUT_SLACK = 2.0
 TOOL_RESULT_CHARS = 2500  # web pages are long: keep each result small so the model's memory never overflows
 CONTEXT_TOKENS = (
     50_000  # used only when LM Studio does not say how much the model holds
@@ -210,6 +220,7 @@ class Autopilot:
         clock: Callable[[], datetime] = datetime.now,
         http: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        timer: Callable[[], float] = time.monotonic,
     ) -> None:
         self.studio = studio
         self.state_dir = state_dir
@@ -217,6 +228,9 @@ class Autopilot:
         self._battery = battery
         self._clock = clock
         self._sleep = sleep
+        self._timer = timer
+        # When JARVIS last clicked or typed himself.
+        self._own_input_at: float | None = None
         self._http = http or httpx.Client(timeout=httpx.Timeout(600.0, connect=5.0))
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -372,9 +386,20 @@ class Autopilot:
         if self.settings["keep_going_while_used"]:
             return True, ""
         idle = self._idle()
-        if idle is not None and idle < self.settings["idle_minutes"] * 60:
+        if (
+            idle is not None
+            and idle < self.settings["idle_minutes"] * 60
+            and not self._only_my_input(idle)
+        ):
             return False, "you are using the PC"
         return True, ""
+
+    def _only_my_input(self, idle: float) -> bool:
+        """True when the last key or mouse input was JARVIS's own desktop action."""
+        if self._own_input_at is None:
+            return False
+        since_mine = self._timer() - self._own_input_at
+        return idle >= since_mine - OWN_INPUT_SLACK
 
     def _tool(self, name: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
         toolbox = self.studio.brain().toolbox
@@ -577,18 +602,30 @@ class Autopilot:
         self.journal("stage", run_id=run_id, stage=nxt.get("stage"))
         nudges = 0
         last_key, in_a_row = "", 0
+        searched: list[tuple[str, set[str]]] = []
+        known = {str((t.get("function") or {}).get("name", "")) for t in offered}
+        started = self._timer()
         for round_no in range(1, MAX_ROUNDS + 1):
             why = self._should_pause(kind)
             if why:
                 self.journal("paused mid-stage", run_id=run_id, why=why)
                 self.state, self.why = "paused", why
                 return "paused"
+            if self._timer() - started > STAGE_SECONDS:
+                self.journal("out of time", run_id=run_id, stage=nxt.get("stage"))
+                return self._check(run_id, "ran out of time for this attempt")
             self.current.update(round=round_no)
             message = self._complete(messages, offered)
             if message.get("_trimmed"):
                 self._save_steps(run_id, messages[2:-4])
                 messages = messages[:2] + self._shorten(messages[2:], keep_last=4)
             calls = message.get("tool_calls") or []
+            if not calls:  # written as text (often inside Think) instead of called?
+                calls = text_tool_calls(
+                    f"{message.get('content') or ''}\n{thinking_of(message)}", known
+                )
+                if calls:
+                    message = {**message, "content": ""}
             text = clean_reply(message.get("content") or "")
             if not calls:
                 nudges += 1
@@ -629,6 +666,17 @@ class Autopilot:
                             "tool_call_id": str(call.get("id") or name),
                             "content": f"NOT RUN: you just did exactly this ({name}, same arguments). "
                             "Do not repeat it: use the result above or try a different way.",
+                        }
+                    )
+                    continue
+                name = str((call.get("function") or {}).get("name") or "")
+                refusal = search_refusal(call, name, searched, STAGE_SEARCHES)
+                if refusal:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": str(call.get("id") or name),
+                            "content": refusal,
                         }
                     )
                     continue
@@ -769,6 +817,8 @@ class Autopilot:
                 result, images = rich(name, args)
                 if images and seen is not None and self.vision is not False:
                     seen.extend((name, url) for url in images)
+        if name.split("__")[-1].startswith(("desktop_", *HANDS)):
+            self._own_input_at = self._timer()  # Windows will count this as PC use
         self.current["last_tool"] = name
         self.studio.activity.note(f"Autopilot used {name}", "autopilot")
         self.journal(
