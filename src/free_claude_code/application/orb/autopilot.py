@@ -351,8 +351,16 @@ class Autopilot:
                 value = max(1, min(int(value), 240))
             elif key == "study_hours":
                 value = str(value).strip()[:20]
-                if value and not re.fullmatch(
-                    r"\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}", value
+                found = re.fullmatch(
+                    r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", value
+                )
+                times = [int(x) for x in found.groups()] if found else []
+                # "25:00" or "09:75" would quietly give a strange window: only real times.
+                if value and not (
+                    times
+                    and times[0] <= 23
+                    and times[2] <= 23
+                    and max(times[1], times[3]) <= 59
                 ):
                     raise ValueError(
                         "study_hours looks like 01:00-06:00 (or empty for any time)."

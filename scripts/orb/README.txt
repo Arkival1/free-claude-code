@@ -13,6 +13,7 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.11.2: study hours accept only real times (not 25:00 or 09:75).
 New in 6.11.1: Add from link refuses links with names GitHub would not allow.
 
 New in 6.11: saving to Obsidian never loses a long chat (big saves are split
@@ -21,5 +22,5 @@ into several notes); the memory guard uses the size LM Studio really loaded
 that says what to do; Stop works from the first second; text you type while
 JARVIS is busy is kept; the Activity panel animates smoothly; studying alone
 works with Think on and never fights you for the mouse.
-Best with JARVIS 3.10.4 (its own download): the Library, his own browser, and
+Best with JARVIS 3.10.5 (its own download): the Library, his own browser, and
 he never clicks into the Orb window or an installer.
