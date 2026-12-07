@@ -1,0 +1,66 @@
+---
+name: orb-doctor
+description: Use when the owner's JARVIS Orb (FCC), the JARVIS MCP server, or LM Studio misbehaves - errors, wrong version after an update, tools missing or never called, loops, memory not saved to Obsidian, the Library or JARVIS's browser not working, confusing LM Studio logs - or before shipping an Orb or JARVIS update.
+---
+
+# Orb doctor: diagnose FCC + JARVIS + LM Studio
+
+## Overview
+Three parts talk to each other: **FCC's Orb** (`src/free_claude_code/application/orb/`, the chat the
+owner uses), **JARVIS** (a separate Python 3.12 MCP server, shipped as `downloads/JARVIS_Update_*.zip`),
+and **LM Studio** (qwen3.5-4b, 50K context, on the owner's Windows PC). Most "JARVIS is broken" reports
+are a mismatch *between* parts. Run the doctor first; read code second.
+
+## Quick reference
+| Goal | Command (from the FCC folder) |
+|---|---|
+| Check FCC + newest packaged JARVIS (starts the real server) | `uv run python scripts/diag/orb_doctor.py --jarvis-python <py>` |
+| Same, machine-readable | add `--json` |
+| A JARVIS folder instead of the zip | `--jarvis PATH` |
+| Static checks only (no JARVIS packages needed) | `--skip-live` |
+| LM Studio on the owner's PC (memory loaded, tool calling) | `--lmstudio http://127.0.0.1:1234 --chat` |
+| Reproduce a chat step by step | the `orb-sim` skill |
+
+`<py>` is a Python that can import JARVIS. In a fresh cloud session make one in your scratchpad
+(4 packages are enough for the server to start; use Python 3.12-3.13, `mcp` 2.x breaks JARVIS):
+```bash
+JPY="$SCRATCH/jarvis-py" && python3 -m venv "$JPY" && "$JPY/bin/pip" -q install "mcp>=1.29,<2" requests beautifulsoup4 pillow pytest
+```
+(`$SCRATCH` = your scratchpad folder.) Then pass `--jarvis-python "$JPY/bin/python"`.
+To work ON JARVIS: unzip the newest `downloads/JARVIS_Update_*.zip` into the scratchpad, `git init` and
+commit it as the baseline, edit there, and ship with the `jarvis-release` skill.
+
+## What each check means
+- **fcc/version, imports, assets**: the Orb's code and page load (assets also run `node --check`).
+- **fcc/python**: FCC requires Python 3.14. `except A, B:` without brackets is the 3.14 style ruff
+  writes on purpose (PEP 758); it is not a bug while `requires-python` is `>=3.14`.
+- **jarvis/version**: server.py (2 places), workstation.py and CHANGELOG must agree.
+- **jarvis/helper-names**: every tool `tool_groups.py` / `tool_finder.py` point the small model to exists.
+- **link/fcc-asks-jarvis**: every JARVIS tool name FCC's code asks for (`.has("x")`, `_tool("x")`,
+  `_jarvis("x")`, `ALWAYS_TOOL_PATTERNS`...) exists in JARVIS. A miss means a renamed or dead tool.
+- **jarvis/live**: the real server starts (throwaway config, temp folder), lists tools over MCP and
+  answers `jarvis_status`. A failure prints the command to run by hand to see the traceback.
+- **lmstudio/context**: the LOADED context. Under 8K fails (tools cannot fit); under 32K warns.
+- **lmstudio/chat**: whether the model calls tools natively, writes them as text (FCC still runs
+  those), or skips them.
+
+## Known failure signatures (symptom -> cause -> where)
+| Owner sees | Cause | Where to look / fix |
+|---|---|---|
+| "Processing request of type ListToolsRequest" in LM Studio's log | normal MCP INFO logging on stderr, not an error | nothing; JARVIS's FastMCP log level is WARNING |
+| Memory never saved before the limit | context read as the model's max (262K) instead of loaded (50K) | `brain.py` `list_models` must use `loaded_context_length` of a `state == loaded` model |
+| Long chat "saved" but missing from Obsidian | JARVIS `memory_offload` refuses notes >= 15,000 chars | `brain.py` `split_for_offload` / `_offload` must split, never cut |
+| He wrote `<tool_call>...` and stopped | qwen writes calls inside Think | `brain.py` `text_tool_calls` (chat) and the autopilot both must run them |
+| Searches for 30 minutes | blocked/garbage engines + repeated searches | `search_refusal` (one guard for chat and autopilot); JARVIS `research.relevant` |
+| 5-step job stops reporting halfway | ran out of steps, told "you are looping" | `EFFORT[...]["rounds"]` and `OUT_OF_STEPS` in `brain.py` |
+| Studying pauses after his own click | Windows counts his input as the owner's | autopilot `_own_input_at` / `_only_my_input` |
+| Library says "Open the Library from JARVIS" | key missing or changed (several JARVIS starting) | JARVIS `library_site.py` `key` (exclusive create) |
+| Random crash while saving under load | shared temp file name between writers | JARVIS `atomic.write_atomic` for every save |
+| Update "did nothing" | ran START_JARVIS from Downloads, or old Orb | START_JARVIS shows version + folder; Orb title is "JARVIS Orb" |
+| Windows blocked a .bat | Smart App Control / mark of the web | tell the owner to Unblock in Properties or use curl; never to turn SAC off |
+
+## Common mistakes
+- Diagnosing from FCC alone: half the bugs are JARVIS-side or name drift. Always pass a JARVIS.
+- Trusting "tests pass": the doctor's live check and `orb-sim` catch what unit tests with fakes miss.
+- Changing the owner's rules to make a check pass: advice-only AI helpers, owner token for installs and
+  settings, autopilot never installs, protected apps and password boxes are never touched.
