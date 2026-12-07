@@ -1,0 +1,10 @@
+{
+  "name": "The same search again and again is refused, and the message still finishes (live test: 30-minute loops)",
+  "seed": {"Knowledge Inbox/godot.md": "# Godot\nGodot is a free game engine."},
+  "owner": ["what is godot"],
+  "model": [
+    {"repeat": 4, "tool": "knowledge_search", "args": {"query": "what is godot engine"}},
+    {"text": "Godot is a free game engine."}
+  ],
+  "expect": {"tools_used": ["knowledge_search"], "refused_min": 2, "reply_contains": "game engine"}
+}

@@ -17,7 +17,6 @@ ALWAYS_TOOL_PATTERNS = (
     "memory_resume",
     "jarvis_status",
     "obsidian_note",
-    "vault_search",
 )
 _WORD = re.compile(r"[a-z0-9]{3,}")
 _STOP = frozenset(

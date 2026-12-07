@@ -13,7 +13,11 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
-New in 6.10: the orb breathes; the autopilot works on JARVIS's workflows by
-itself and studies while the PC is idle (see the Activity panel, Pause any
-time); AI helpers and web APIs (weather, news, Google...) in the settings.
-Needs JARVIS 3.7.0 for the workflows and the Study Corner.
+New in 6.11: saving to Obsidian never loses a long chat (big saves are split
+into several notes); the memory guard uses the size LM Studio really loaded
+(50K), not the model's maximum; LM Studio errors are shown as one plain line
+that says what to do; Stop works from the first second; text you type while
+JARVIS is busy is kept; the Activity panel animates smoothly; studying alone
+works with Think on and never fights you for the mouse.
+Best with JARVIS 3.10.3 (its own download): the Library, his own browser, and
+he never clicks into the Orb window or an installer.

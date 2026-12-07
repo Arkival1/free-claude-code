@@ -1,0 +1,6 @@
+{
+  "name": "JARVIS answers jarvis_status through the Orb",
+  "owner": ["what version are you?"],
+  "model": [{"tool": "jarvis_status", "args": {}}, {"text": "I am JARVIS, running and ready."}],
+  "expect": {"tools_used": ["jarvis_status"], "result_contains": "version"}
+}

@@ -1,0 +1,11 @@
+{
+  "name": "Looking in your documents, then offline packs, for the same words is research, not a loop",
+  "seed": {"Knowledge Inbox/coyote.md": "# Coyote time\nA jump grace period."},
+  "owner": ["research coyote time from my documents first"],
+  "model": [
+    {"tool": "knowledge_search", "args": {"query": "coyote time"}},
+    {"tool": "offline_search", "args": {"query": "coyote time"}},
+    {"text": "Your notes say coyote time is a jump grace period."}
+  ],
+  "expect": {"tools_used": ["knowledge_search", "offline_search"]}
+}

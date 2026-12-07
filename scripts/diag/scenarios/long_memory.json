@@ -1,0 +1,34 @@
+{
+  "name": "A long chat in a small model is saved to the real JARVIS memory, in notes JARVIS accepts",
+  "context": 16000,
+  "summary_chars": 40000,
+  "owner": [
+    "Remember this about my game, part 1: the player is a fox who can double jump and wall slide. The levels are forests, caves and a castle. Boss one is a giant owl. Coins unlock costumes. The music is chiptune. I want 12 levels and a hard mode that removes checkpoints. The fox has three hearts and gets one back every 50 coins. Save points are campfires.",
+    "Part 2: the owl boss swoops in three patterns. Phase two adds falling feathers. Phase three shakes the screen. Defeating it unlocks the dash. Caves have darkness so the fox carries a lantern with limited oil. Castle levels have moving platforms and spikes that retract on a timer. I want speedrun timers per level and a ghost of your best run.",
+    "Part 3: menus should be big and readable on a Steam Deck. Controller first, keyboard second. Colour-blind friendly palette. Subtitles for every voice line. Save to three slots. Achievements for no-damage boss kills and collecting every coin. The credits should list my friends who tested it.",
+    "Part 4: for the art, 16x16 tiles, 4-frame run cycle, 6-frame jump. Parallax backgrounds with three layers. The fox's tail has a little secondary motion. Particles for dust when landing and sparkles for coins. Screen flashes must be optional for accessibility.",
+    "Part 5: what did I say the first boss was, and what does defeating it unlock?"
+  ],
+  "model": [
+    {
+      "text": "Noted part 1."
+    },
+    {
+      "text": "Noted part 2."
+    },
+    {
+      "text": "Noted part 3."
+    },
+    {
+      "text": "Noted part 4."
+    },
+    {
+      "text": "The first boss is a giant owl; beating it unlocks the dash."
+    }
+  ],
+  "expect": {
+    "notes_saved_min": 1,
+    "no_errors": true
+  },
+  "pad": 9000
+}

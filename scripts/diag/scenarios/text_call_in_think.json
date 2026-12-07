@@ -1,0 +1,10 @@
+{
+  "name": "A tool call written inside Think still runs (live test: he wrote it as text and stopped)",
+  "seed": {"Knowledge Inbox/coyote.md": "# Coyote time\nLets the player jump 0.1 seconds after leaving a ledge."},
+  "owner": ["search my knowledge for coyote time"],
+  "model": [
+    {"text_call": "knowledge_search", "args": {"query": "coyote time"}, "in": "think"},
+    {"text": "Coyote time lets you jump just after leaving a ledge."}
+  ],
+  "expect": {"tools_used": ["knowledge_search"], "result_contains": "coyote"}
+}
