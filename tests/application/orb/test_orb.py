@@ -994,3 +994,204 @@ def test_every_summary_part_keeps_a_share_of_the_in_session_memory(toolbox):
     assert "summary 0" in brain.memory_note  # the part with Biscuit is not pushed out
     assert "summary 2" in brain.memory_note
     assert len(brain.memory_note) <= 3500
+
+
+def test_stop_pressed_while_a_message_starts_is_not_lost(toolbox, monkeypatch):
+    lm = FakeLmStudio(
+        [tool_call("weather_lookup", {"city": "Leeds"}), {"content": "Sunny, sir."}]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    real = brain._make_room
+
+    def saving(force=False):
+        brain.stop()  # the owner presses Stop while older talk is saved to Obsidian
+        return real(force)
+
+    monkeypatch.setattr(brain, "_make_room", saving)
+    assert brain.ask("weather in leeds").text.startswith("Stopped, sir.")
+    assert lm.requests == []  # no step was started after Stop
+    monkeypatch.setattr(brain, "_make_room", real)
+    lm.answers[:] = [{"content": "Hello, sir."}]
+    assert brain.ask("hi").text == "Hello, sir."  # the next message is not stopped
+
+
+class LoadsLater(FakeLmStudio):
+    """LM Studio before and after it loads the model (just-in-time loading)."""
+
+    def __init__(self, answers):
+        super().__init__(answers)
+        self.loaded_with: int | None = None
+
+    def handler(self, request):
+        if request.url.path.endswith("/api/v0/models"):
+            model = {"id": "qwen3.5-4b", "type": "llm", "max_context_length": 262144}
+            if self.loaded_with:
+                model.update(state="loaded", loaded_context_length=self.loaded_with)
+            else:
+                model.update(state="not-loaded")
+            return httpx.Response(200, json={"data": [model]})
+        return super().handler(request)
+
+
+def test_memory_size_is_what_the_model_is_loaded_with_not_its_maximum(toolbox):
+    lm = LoadsLater([{"content": "ok"}, {"content": "ok"}])
+    brain = make_brain(lm, toolbox, model="qwen3.5-4b")
+    brain.resumed = True
+    brain.ask("hi")  # not loaded yet: the default, never the model's 262K maximum
+    assert brain.context_size() == 50_000
+    lm.loaded_with = 16384  # LM Studio loaded it (or the owner reloaded it smaller)
+    brain.ask("hi again")
+    assert brain.context_size() == 16384
+    lm.loaded_with = 4096  # LM Studio's default when it loads a model by itself
+    with pytest.raises(RuntimeError, match="Context Length 50000"):
+        brain.ask("and again")
+    assert brain.history[-1]["role"] == "assistant"  # no unanswered message left behind
+
+
+def test_a_summary_too_big_for_the_model_is_split_not_sent_as_the_chat(toolbox):
+    lm = FakeLmStudio(
+        [
+            {"_status": 400, "_text": "context length exceeded"},
+            {"content": "first half"},
+            {"content": "second half"},
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.history = [{"role": "user", "content": "hi"}]
+    assert brain._summarise_text("a" * 10_000) == "first half\n\nsecond half"
+    assert all(
+        r["messages"][0]["content"].startswith("You write long-term memory notes")
+        for r in lm.requests
+    )
+    assert brain.history == [{"role": "user", "content": "hi"}]  # the talk is untouched
+
+
+def test_a_very_long_talk_keeps_its_start(toolbox):
+    lm = FakeLmStudio([{"content": f"summary {i}"} for i in range(5)])
+    brain = make_brain(lm, toolbox, model="qwen")
+    old = [{"role": "user", "content": "My dog is called Biscuit."}]
+    old += [{"role": "user", "content": "x" * 30_000} for _ in range(5)]
+    brain._summarise(old)
+    assert len(lm.requests) == 5
+    assert "Biscuit" in lm.requests[0]["messages"][-1]["content"]
+
+
+def test_lm_studio_errors_are_explained_in_one_plain_line(toolbox):
+    from free_claude_code.application.orb.brain import plain_lmstudio_error
+
+    lm = FakeLmStudio(
+        [
+            {
+                "_status": 404,
+                "_text": '{"error": "No models loaded. Please load a model in the '
+                'developer page or use the `lms load` command."}',
+            }
+        ]
+    )
+    brain = make_brain(lm, toolbox, model="qwen")
+    brain.resumed = True
+    with pytest.raises(RuntimeError, match=r"^LM Studio has no model loaded"):
+        brain.ask("hi")
+    assert plain_lmstudio_error(
+        500, "vk::Device::allocateMemory: ErrorOutOfDeviceMemory"
+    ).startswith("LM Studio ran out of graphics memory")
+    assert plain_lmstudio_error(418, "teapot").startswith("LM Studio answered 418")
+
+
+def test_the_orb_stays_thinking_until_every_message_is_answered():
+    import threading
+
+    from free_claude_code.application.orb.brain import OrbReply
+
+    gate, started = threading.Event(), threading.Event()
+
+    class SlowBrain(OrbBrain):
+        def ask(self, text, images=()):
+            if text == "slow":
+                started.set()
+                gate.wait(5)
+            return OrbReply(text="ok")
+
+    studio = OrbStudio(
+        lambda: "http://127.0.0.1:1234/v1",
+        toolbox_factory=object,
+        brain_factory=SlowBrain,
+    )
+    slow = threading.Thread(target=studio.ask, args=("slow",))
+    slow.start()
+    assert started.wait(5)
+    studio.ask("quick")  # the desktop orb's mini chat, while the orb's message runs
+    assert studio.state == "thinking"  # so the autopilot still waits
+    gate.set()
+    slow.join(5)
+    assert studio.state == "idle"
+
+
+class StrictMemory:
+    """A JARVIS toolbox with JARVIS's real rule: memory_offload refuses 15000+ characters."""
+
+    def __init__(self):
+        self.notes: list[tuple[str, str]] = []
+
+    def tools(self):
+        return [{"name": "memory_offload", "description": "x", "inputSchema": {}}]
+
+    def has(self, name):
+        return name if name == "memory_offload" else None
+
+    def call(self, name, args):
+        content = args["content"]
+        if len(content) > 15000:
+            return json.dumps(
+                {"ok": False, "error": "Memory content must be under 15000 characters"}
+            )
+        self.notes.append((args["title"], content))
+        return json.dumps({"ok": True, "result": "saved"})
+
+
+def test_a_long_save_to_obsidian_is_split_so_nothing_is_lost():
+    box = StrictMemory()
+    brain = make_brain(FakeLmStudio([]), box, model="qwen")
+    paragraphs = [
+        f"Paragraph {i}: " + "words " * 200 for i in range(60)
+    ]  # about 75,000 chars
+    brain._offload("\n\n".join(paragraphs))
+    assert len(box.notes) > 1 and all(len(c) <= 15000 for _, c in box.notes)
+    saved = "\n\n".join(c for _, c in box.notes)
+    assert all(p.strip() in saved for p in paragraphs)  # every paragraph made it
+    titles = [t for t, _ in box.notes]
+    assert titles[0].endswith(f"part 1 of {len(titles)}") and len(set(titles)) == len(
+        titles
+    )
+    box.notes.clear()
+    brain._offload("short note")  # one note, no part number
+    assert box.notes == [("Orb conversation 2026-11-27 20:15", "short note")]
+
+
+def test_a_long_task_saves_all_its_tool_results_not_the_first_15000_characters():
+    box = StrictMemory()
+    brain = make_brain(FakeLmStudio([]), box, model="qwen")
+    brain.history = [{"role": "user", "content": "research everything"}]
+    for i in range(8):
+        brain.history.append(
+            {
+                "role": "tool",
+                "tool_call_id": str(i),
+                "content": f"RESULT-{i} " + "x" * 5000,
+            }
+        )
+    brain._turn = brain.history[0]
+    assert brain._squeeze_this_turn()
+    saved = "".join(c for _, c in box.notes)
+    assert all(f"RESULT-{i}" in saved for i in range(6))  # the 6 older ones, whole
+    assert all(len(c) <= 15000 for _, c in box.notes)
+
+
+def test_split_for_offload_never_drops_text():
+    from free_claude_code.application.orb.brain import split_for_offload
+
+    assert split_for_offload("") == [] and split_for_offload("  hi  ") == ["hi"]
+    one_line = "y" * 40_000  # no line breaks at all: hard splits, nothing lost
+    parts = split_for_offload(one_line, 14_000)
+    assert "".join(parts) == one_line and all(len(p) <= 14_000 for p in parts)

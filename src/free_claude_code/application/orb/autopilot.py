@@ -24,6 +24,7 @@ import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
 from .brain import (
+    DECIDE_NOW,
     LOOK_REPEATS_ALLOWED,
     LOOK_WORDS,
     REPEATS_ALLOWED,
@@ -50,6 +51,9 @@ STAGE_SEARCHES = 8
 # Windows counts JARVIS's own clicks and keys as "the PC is in use". Input no later than this
 # many seconds after his own desktop action is his, not the owner's.
 OWN_INPUT_SLACK = 2.0
+# The owner touched the mouse or keyboard this recently: JARVIS keeps his hands off them.
+OWNER_BUSY_SECONDS = 60.0
+HELD_NOTE = "a mouse or keyboard step waits until you leave the PC for a minute"
 TOOL_RESULT_CHARS = 2500  # web pages are long: keep each result small so the model's memory never overflows
 CONTEXT_TOKENS = (
     50_000  # used only when LM Studio does not say how much the model holds
@@ -89,10 +93,13 @@ HANDS = (
     "browser_dom_fill",
     "browser_dom_click",
 )
+# The ones that move the owner's own mouse or press his keys (browser_dom_* act inside a page).
+DESKTOP_HANDS = tuple(h for h in HANDS if h.startswith("desktop_"))
 # Still never alone: installing software and the owner's own decisions.
 BLOCKED_WHILE_ALONE = (
     "download_request",
     "official_download",
+    "youtube_transcript_extension_open",  # opens a store page only so the owner can install
     "workflow_approve",
     "study_mark",
     "transcript_rename_speaker",
@@ -231,6 +238,9 @@ class Autopilot:
         self._timer = timer
         # When JARVIS last clicked or typed himself.
         self._own_input_at: float | None = None
+        # Workflows whose mouse or keyboard step waited for the owner: parked until this time
+        # (self._timer), so other work goes on and the step is tried again once he lets go.
+        self._hold_until: dict[str, float] = {}
         self._http = http or httpx.Client(timeout=httpx.Timeout(600.0, connect=5.0))
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -401,12 +411,29 @@ class Autopilot:
         since_mine = self._timer() - self._own_input_at
         return idle >= since_mine - OWN_INPUT_SLACK
 
+    def _owner_busy(self) -> bool:
+        """The owner used the mouse or keyboard in the last minute (not JARVIS's own input)."""
+        idle = self._idle()
+        return (
+            idle is not None
+            and idle < OWNER_BUSY_SECONDS
+            and not self._only_my_input(idle)
+        )
+
     def _tool(self, name: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
         toolbox = self.studio.brain().toolbox
         full = toolbox.has(name)
         if not full:
             return {"error": f"JARVIS has no {name} tool (update JARVIS to 3.7)."}
         return parse(toolbox.call(full, dict(args or {})))
+
+    def _held_runs(self) -> set[str]:
+        """Workflows parked because their mouse step waits for the owner. A park ends after a
+        minute; if the owner is still busy then, the step is simply deferred and parked again."""
+        now = self._timer()
+        for run_id in [r for r, until in self._hold_until.items() if until <= now]:
+            del self._hold_until[run_id]
+        return set(self._hold_until)
 
     def pick(self) -> tuple[str, str] | None:
         """(run_id, 'owner' | 'study') to work on now, or None."""
@@ -415,11 +442,13 @@ class Autopilot:
             self.why = status["error"]
             return None
         now = time.monotonic()
+        held = self._held_runs()
         running = [
             r
             for r in status.get("running", [])
             if r.get("status") == "active"
             and self._skip_until.get(r.get("run_id", ""), 0) <= now
+            and r.get("run_id", "") not in held
         ]
         owner = [r for r in running if r["run_id"] not in self.study_runs]
         if owner:
@@ -437,6 +466,8 @@ class Autopilot:
                 f'"{waiting[0].get("title", "A workflow")}" hit errors; '
                 f"trying again in {minutes} min. "
             )
+        if held:
+            retry += HELD_NOTE + ". "
         allowed, why = self.study_allowed()
         if not allowed:
             self.why = retry + why
@@ -803,6 +834,19 @@ class Autopilot:
                 "or note it for the owner."
             )
             return name, refused, refused
+        short = name.split("__")[-1]
+        if short.startswith(DESKTOP_HANDS) and self._owner_busy():
+            # Owner workflows run while the owner uses the PC: never fight him for the mouse.
+            # Only the mouse step waits: the rest of this turn (search, read, write) still runs,
+            # and this workflow is parked so the autopilot moves on instead of retrying at once.
+            self._hold_until[run_id] = self._timer() + OWNER_BUSY_SECONDS
+            self.journal("held: the owner is using the PC", run_id=run_id, tool=name)
+            held = (
+                f"NOT RUN: the owner is using the mouse and keyboard right now, so {name} waits. "
+                "Do the steps that need no mouse or keyboard first (search, read, write the note), "
+                "or call workflow_done to report where you are."
+            )
+            return name, held, held
         if name == ADVISOR_TOOL_NAME:
             try:
                 result = self.studio.advise(str(args.get("question", "")))
@@ -875,7 +919,31 @@ class Autopilot:
             )
         choices = response.json().get("choices") or [{}]
         message = choices[0].get("message") or {}
-        return message if isinstance(message, dict) else {}
+        message = message if isinstance(message, dict) else {}
+        if self._thought_without_acting(
+            message, choices[0].get("finish_reason"), tools
+        ):
+            # Think used all the room and nothing was decided: ask for the decision now
+            # (the chat does the same), instead of three "keep going" nudges and giving up.
+            body["messages"] = [*messages, {"role": "user", "content": DECIDE_NOW}]
+            again = self._http.post(f"{brain.base_url}/chat/completions", json=body)
+            if again.status_code < 400:
+                retry = (again.json().get("choices") or [{}])[0].get("message") or {}
+                if isinstance(retry, dict):
+                    message = retry
+        return message
+
+    @staticmethod
+    def _thought_without_acting(
+        message: Mapping[str, Any], finish: Any, tools: list[dict[str, Any]]
+    ) -> bool:
+        if str(finish or "") != "length" or message.get("tool_calls"):
+            return False
+        content = str(message.get("content") or "")
+        if clean_reply(content):
+            return False
+        known = {str((t.get("function") or {}).get("name", "")) for t in tools}
+        return not text_tool_calls(f"{content}\n{thinking_of(message)}", known)
 
     # ---------- the self-quiz (a long background job inside JARVIS) ----------
     def _quiz(self, run_id: str, kind: str) -> str:

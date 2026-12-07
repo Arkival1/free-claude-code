@@ -378,7 +378,12 @@
   setInterval(() => { if (!busy && !$("chat").hidden && !document.hidden) loadHistory(); }, 4000);
 
   async function ask(text) {
-    if (!text || busy) return;
+    if (!text) return;
+    if (busy) {   // never lose a message: it waits in the box (typed or heard)
+      if (!input.value.trim()) input.value = text;
+      caption.textContent = "Still on your last message. Your text is kept: press Enter again when he answers, or press Stop.";
+      return;
+    }
     busy = true; if (synth) synth.cancel();
     you.textContent = text; caption.textContent = ""; setState("thinking");
     bubble("you", text);
@@ -419,7 +424,13 @@
     } finally { busy = false; }
   }
 
-  $("ask").addEventListener("submit", (e) => { e.preventDefault(); const v = input.value.trim(); input.value = ""; ask(v); });
+  $("ask").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const v = input.value.trim();
+    if (!v) return;
+    if (busy) { ask(v); return; }   // keeps the text in the box and says why
+    input.value = ""; ask(v);
+  });
 
   // ---------- microphone: recorded here, understood by Whisper on this PC ----------
   let ears = { ready: false };
@@ -559,7 +570,8 @@
   $("model").onchange = (e) => api("/orb/api/model", { model: e.target.value || null }).catch((err) => { $("info").textContent = err.message; });
   $("testVoice").onclick = () => speak("Good evening, sir. All systems are online.");
   async function newChat() {
-    if (busy) return;
+    if (busy) { caption.textContent = "Wait for this answer (or press Stop), then start a new chat."; return; }
+    busy = true;   // nothing is sent while the old chat is saved, so nothing gets wiped with it
     $("info").textContent = "Saving this conversation to Obsidian...";
     bubble("note", "Saving this chat to Obsidian memory...");
     try {
@@ -567,6 +579,7 @@
       you.textContent = ""; caption.textContent = ""; log.textContent = ""; shownChat = "[]";
       bubble("note", "New chat. " + (r.saved ? "The last one is saved in Obsidian." : ""));
     } catch (err) { $("info").textContent = err.message; bubble("err", err.message); }
+    finally { busy = false; }
   }
   $("newChat").onclick = newChat;
   $("chatNew").onclick = newChat;
@@ -604,35 +617,62 @@
   const clockText = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const took = (secs) => secs < 60 ? `${Math.round(secs)}s` : `${Math.floor(secs / 60)}m ${Math.round(secs % 60)}s`;
   const STATUS_WORD = { running: "working", waiting: "waiting for you", done: "done", failed: "failed", cancelled: "cancelled", stale: "stopped" };
+  // Cards are kept between polls and updated in place (keyed by task id), so the "working" bar's
+  // animation and the percent bar's glide run smoothly instead of restarting every second.
+  const cards = new Map();
+  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+  function makeCard() {
+    const card = el("div", "task");
+    const head = el("div", "head"), title = el("b"), pct = el("span", "pct");
+    head.append(title, pct);
+    const bar = el("div", "bar"), fill = el("i"); bar.append(fill);
+    const step = el("div", "step"), detail = el("div", "detail"), log = el("div", "log");
+    card.append(head, bar, step, detail, log);
+    return { card, title, pct, bar, fill, step, detail, log };
+  }
+  function fillCard(c, t, now) {
+    const cls = "task " + t.status;
+    if (c.card.className !== cls) c.card.className = cls;
+    setText(c.title, t.title);
+    setText(c.pct, t.overall == null ? STATUS_WORD[t.status] || t.status : `${Math.round(t.overall)}%`);
+    const barCls = "bar" + (t.overall == null && t.status === "running" ? " busy" : "");
+    if (c.bar.className !== barCls) c.bar.className = barCls;
+    const width = t.overall != null ? `${t.overall}%` : "";
+    if (c.fill.style.width !== width) c.fill.style.width = width;
+    const stepText = (t.steps ? `Step ${Math.min(t.step + 1, t.steps)} of ${t.steps}: ` : "") + (t.step_name || STATUS_WORD[t.status] || "");
+    const spent = now - t.started;
+    let left = "";
+    if ((t.status === "running") && t.overall != null && t.overall >= 3 && t.overall < 100) {
+      left = ` · about ${took(spent * (100 - t.overall) / t.overall)} left`;
+    }
+    setText(c.step, `${stepText} · ${took(spent)} spent${left}`);
+    setText(c.detail, t.detail || ""); c.detail.hidden = !t.detail;
+    const log = t.log && t.log.length ? t.log.slice(-3).join("\n") : "";
+    setText(c.log, log); c.log.hidden = !log;
+  }
+  const feedBox = el("div", "feed");
   async function pollActivity() {
     try {
       const a = await api("/orb/api/activity");
       const running = a.tasks.filter((t) => t.status === "running" || t.status === "waiting").length;
-      $("actToggle").textContent = running ? `Activity (${running} running)` : "Activity";
-      actBody.replaceChildren();
-      for (const t of a.tasks.slice(0, 4)) {
-        const card = el("div", "task " + t.status);
-        const head = el("div", "head");
-        head.append(el("b", null, t.title), el("span", "pct", t.overall == null ? STATUS_WORD[t.status] || t.status : `${Math.round(t.overall)}%`));
-        const bar = el("div", "bar" + (t.overall == null && t.status === "running" ? " busy" : ""));
-        const fill = el("i"); if (t.overall != null) fill.style.width = `${t.overall}%`; bar.append(fill);
-        const stepText = (t.steps ? `Step ${Math.min(t.step + 1, t.steps)} of ${t.steps}: ` : "") + (t.step_name || STATUS_WORD[t.status] || "");
-        const spent = a.now - t.started;
-        let left = "";
-        if ((t.status === "running") && t.overall != null && t.overall >= 3 && t.overall < 100) {
-          left = ` · about ${took(spent * (100 - t.overall) / t.overall)} left`;
-        }
-        card.append(head, bar, el("div", "step", `${stepText} · ${took(spent)} spent${left}`));
-        if (t.detail) card.append(el("div", "detail", t.detail));
-        if (t.log && t.log.length) card.append(el("div", "log", t.log.slice(-3).join("\n")));
-        actBody.append(card);
+      setText($("actToggle"), running ? `Activity (${running} running)` : "Activity");
+      const shown = a.tasks.slice(0, 4);
+      const keep = new Set(shown.map((t) => t.id));
+      for (const [id, c] of cards) if (!keep.has(id)) { c.card.remove(); cards.delete(id); }
+      let after = null;   // put cards in order by moving them, which does not restart animations
+      for (const t of shown) {
+        let c = cards.get(t.id);
+        if (!c) { c = makeCard(); cards.set(t.id, c); }
+        fillCard(c, t, a.now);
+        const want = after ? after.nextSibling : actBody.firstChild;
+        if (c.card !== want) actBody.insertBefore(c.card, want);
+        after = c.card;
       }
-      if (a.feed.length) {
-        const feed = el("div", "feed");
-        for (const f of a.feed.slice(-5)) { const line = el("span"); line.append(el("em", null, clockText(f.at)), document.createTextNode(f.text)); feed.append(line); }
-        actBody.append(feed);
-      }
-      if (!a.tasks.length && !a.feed.length) actBody.append(el("div", "feed", "Nothing running. Ask JARVIS for something."));
+      feedBox.replaceChildren();   // the small feed is just text: rebuilding it costs nothing
+      for (const f of a.feed.slice(-5)) { const line = el("span"); line.append(el("em", null, clockText(f.at)), document.createTextNode(f.text)); feedBox.append(line); }
+      if (!a.tasks.length && !a.feed.length) feedBox.textContent = "Nothing running. Ask JARVIS for something.";
+      feedBox.hidden = !feedBox.childNodes.length;
+      if (feedBox.parentNode !== actBody || actBody.lastChild !== feedBox) actBody.append(feedBox);
     } catch { /* FCC restarting */ }
     setTimeout(pollActivity, 1000);
   }

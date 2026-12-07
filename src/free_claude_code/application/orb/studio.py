@@ -93,6 +93,9 @@ class OrbStudio:
         self.local_only = True
         self.state = "idle"
         self.last_error = ""
+        # Messages being answered now (the orb and the desktop orb can both send one).
+        self._asking = 0
+        self._ask_lock = threading.Lock()
 
     def brain(self) -> OrbBrain:
         with self._lock:
@@ -118,7 +121,9 @@ class OrbStudio:
         }
 
     def ask(self, text: str, images: list[str] | None = None) -> OrbReply:
-        self.state = "thinking"
+        with self._ask_lock:
+            self._asking += 1
+            self.state = "thinking"
         self.activity.note("Thinking about: " + text[:80], "orb")
         try:
             reply = self.brain().ask(text, images=images or [])
@@ -128,7 +133,10 @@ class OrbStudio:
             self.last_error = str(exc)
             raise
         finally:
-            self.state = "idle"
+            with self._ask_lock:
+                self._asking -= 1
+                if not self._asking:  # idle only when the last message is answered
+                    self.state = "idle"
 
     def set_advisor(self, model: str | None) -> None:
         """Turn the read-only advisor on (with a model name) or off (None)."""

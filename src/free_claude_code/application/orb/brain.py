@@ -165,6 +165,10 @@ class OrbReply:
 
 SUMMARY_CHUNK = 24_000  # characters of old talk the model summarises in one go
 SUMMARY_CHUNKS = 5  # at most this many pieces: more than a whole 50K memory holds
+SUMMARY_SMALLEST = 2000  # a piece is never split smaller than this when it does not fit
+# JARVIS's memory_offload refuses a note of 15000+ characters, so one Obsidian save is split
+# into parts no bigger than this. Nothing is cut: every part is saved as its own note.
+OFFLOAD_NOTE_CHARS = 14_000
 SAVE_AT = (
     0.8  # save to Obsidian when the model's memory is 80% full (before it overflows)
 )
@@ -354,6 +358,79 @@ class ContextFull(RuntimeError):
     """LM Studio said the conversation no longer fits."""
 
 
+# LM Studio's own error texts, and one plain line for each (the owner: "its error logs confused me").
+_LMS_ERRORS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        (
+            "no models loaded",
+            "no model is loaded",
+            "model unloaded",
+            "model is unloaded",
+        ),
+        "LM Studio has no model loaded. In LM Studio, load qwen3.5-4b (My Models), then ask again.",
+    ),
+    (
+        (
+            "out of memory",
+            "failed to allocate",
+            "outofdevicememory",
+            "cuda error",
+            "insufficient memory",
+        ),
+        "LM Studio ran out of graphics memory loading the model. Close games or other big programs, "
+        "or lower GPU offload a little in LM Studio, then ask again.",
+    ),
+    (
+        ("failed to load", "error loading model", "model loading was stopped"),
+        "LM Studio could not load the model. Load qwen3.5-4b by hand in LM Studio (My Models), "
+        "then ask again.",
+    ),
+    (
+        (
+            "invalid model identifier",
+            "model not found",
+            "no model found",
+            "model does not exist",
+        ),
+        'LM Studio does not have the model chosen in the orb settings. Pick "(loaded model)" '
+        "in the orb settings, or load that model in LM Studio.",
+    ),
+    (
+        ("context", "n_ctx", "too many tokens", "too long", "exceed"),
+        "The model's memory is set too small in LM Studio for JARVIS's tools. In LM Studio, load "
+        "qwen3.5-4b with Context Length 50000 (My Models, the gear), then ask again.",
+    ),
+)
+
+
+def split_for_offload(text: str, limit: int = OFFLOAD_NOTE_CHARS) -> list[str]:
+    """One memory save as parts that each fit JARVIS's note size, split at a blank line (or a
+    line end) where there is one. Nothing is dropped: the parts together are the whole text."""
+    text = (text or "").strip()
+    parts: list[str] = []
+    while len(text) > limit:
+        cut = text.rfind("\n\n", limit // 2, limit)
+        if cut == -1:
+            cut = text.rfind("\n", limit // 2, limit)
+        if cut == -1:  # one huge line: split it where it is full
+            cut = limit
+        head, text = text[:cut].rstrip(), text[cut:].lstrip()
+        if head:
+            parts.append(head)
+    if text:
+        parts.append(text)
+    return parts
+
+
+def plain_lmstudio_error(status: int, text: str) -> str:
+    """One line the owner can act on, then LM Studio's own words (shortened) for whoever helps."""
+    low = text.casefold()
+    for words, plain in _LMS_ERRORS:
+        if any(w in low for w in words):
+            return f"{plain} (LM Studio said: {text.strip()[:160]})"
+    return f"LM Studio answered {status}: {text.strip()[:300]}"
+
+
 def clean_reply(text: str) -> str:
     text = _THINK.sub("", text or "")
     if "</think>" in text:  # opening tag was in the prompt template
@@ -536,9 +613,22 @@ class OrbBrain:
                 and m.get("type") in {"llm", "vlm"}
                 and isinstance(m.get("id"), str)
             ]
-            for m in data:  # how much each model can hold, so memory is saved in time
-                if isinstance(m, dict) and isinstance(m.get("id"), str):
-                    size = m.get("loaded_context_length") or m.get("max_context_length")
+            # How much the LOADED model holds, so memory is saved in time.
+            for m in data:
+                if (
+                    isinstance(m, dict)
+                    and isinstance(m.get("id"), str)
+                    and m.get("state") == "loaded"
+                ):
+                    # Not the model's maximum (262K for qwen3.5): what it was loaded with (50K).
+                    size = m.get("loaded_context_length")
+                    if not isinstance(size, int):
+                        top = m.get("max_context_length")
+                        size = (
+                            min(top, self.context_tokens)
+                            if isinstance(top, int)
+                            else None
+                        )
                     if isinstance(size, int) and size >= 2048:
                         self._context_of[m["id"]] = size
             if models:
@@ -569,6 +659,9 @@ class OrbBrain:
     def ask(self, text: str, images: Sequence[str] = ()) -> OrbReply:
         """One turn. images: screenshots sent with the message (data URLs), e.g. from the desktop orb."""
         with self._lock:
+            # A new message: forget an old Stop, but keep one pressed from here on (even while
+            # the start of this message saves older talk to Obsidian).
+            self._stop.clear()
             try:
                 model = self.current_model()
             except httpx.HTTPError as exc:
@@ -615,6 +708,15 @@ class OrbBrain:
             self._offered = offered  # load_tools adds to this list during the turn
             self.tool_index = self._index(len(offered) - 1)
             self._tools_tokens = len(json.dumps(offered)) // 3
+            loaded = self._context_of.get(model)  # what LM Studio says it loaded
+            if loaded and loaded < 2 * self.reply_tokens + self._tools_tokens:
+                # e.g. LM Studio loaded the model with its 4096 default: nothing would fit.
+                self.history.pop()
+                raise RuntimeError(
+                    f"LM Studio loaded {model} with only {loaded} tokens of "
+                    "memory, too little for JARVIS's tools. In LM Studio, load it with Context "
+                    "Length 50000 (My Models, the gear), then ask again."
+                )
             reply.compacted = self._make_room()
             last_key, in_a_row = "", 0
             stuck = False
@@ -626,7 +728,6 @@ class OrbBrain:
                     **self.effort,
                     "seconds": max(self.effort["seconds"], CHECKED_SECONDS),
                 }
-            self._stop.clear()
             started = time.monotonic()
             searched: list[tuple[str, set[str]]] = []
             self.progress = {
@@ -831,8 +932,14 @@ class OrbBrain:
         return [{"role": "system", "content": self._system_prompt()}, *self.history]
 
     def _complete(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        chat: bool = True,
     ) -> dict[str, Any]:
+        """One model call. chat=False is for side jobs (summaries): their messages are not the
+        conversation, so a full memory is the caller's to handle, not a reason to save the talk."""
         body: dict[str, Any] = {
             "model": self.current_model(),
             "messages": messages,
@@ -849,6 +956,8 @@ class OrbBrain:
         try:
             message, finish = self._post(body)
         except ContextFull:
+            if not chat:
+                raise
             # Memory full after all: save the older part to Obsidian now and try once more.
             self._make_room(force=True)
             body["messages"] = self._messages() + [
@@ -904,10 +1013,10 @@ class OrbBrain:
             drop_old_images(body["messages"])
             return self._post(body)
         if response.status_code == 400 and _too_long(response.text):
-            raise ContextFull(response.text[:200])
+            raise ContextFull(plain_lmstudio_error(400, response.text))
         if response.status_code >= 400:
             raise RuntimeError(
-                f"LM Studio answered {response.status_code}: {response.text[:300]}"
+                plain_lmstudio_error(response.status_code, response.text)
             )
         choices = response.json().get("choices") or [{}]
         message = choices[0].get("message") or {}
@@ -1019,10 +1128,10 @@ class OrbBrain:
         return self._context_of.get(self.model or "", self.context_tokens)
 
     def _learn_context_size(self, model: str) -> None:
-        if model not in self._context_of:
-            with contextlib.suppress(httpx.HTTPError, ValueError, KeyError):
-                self.list_models()
-            self._context_of.setdefault(model, self.context_tokens)
+        """Every message: LM Studio may have loaded (or reloaded) the model since the last one.
+        Until it says, context_size() uses the default, never the model's maximum."""
+        with contextlib.suppress(httpx.HTTPError, ValueError, KeyError):
+            self.list_models()
 
     def _budget(self) -> int:
         """Tokens the conversation may use before it is saved to Obsidian: 80% of what is left
@@ -1084,8 +1193,9 @@ class OrbBrain:
         old = results[:-2]
         if not old:
             return False
-        text = "\n\n".join(f"- {str(m.get('content', ''))[:1500]}" for m in old)
-        self._offload(f"## Tool results from a long task\n\n{text}"[:15000])
+        # Saved whole (split into several notes if needed), so "memory_recall finds it" is true.
+        text = "\n\n".join(f"- {m.get('content', '')}" for m in old)
+        self._offload(f"## Tool results from a long task\n\n{text}")
         for m in old:
             m["content"] = (
                 "(Saved to Obsidian memory to make room; memory_recall finds it.) "
@@ -1121,10 +1231,12 @@ class OrbBrain:
             elif m["role"] == "tool":
                 lines.append(f"TOOL RESULT: {str(m.get('content'))[:400]}")
         transcript = "\n".join(lines)
+        # At most SUMMARY_CHUNKS pieces, and none of the talk dropped: a very long talk gets
+        # bigger pieces (a piece too big for the model's memory is split in _summarise_text).
+        size = max(SUMMARY_CHUNK, -(-len(transcript) // SUMMARY_CHUNKS))
         pieces = [
-            transcript[i : i + SUMMARY_CHUNK]
-            for i in range(0, len(transcript), SUMMARY_CHUNK)
-        ][-SUMMARY_CHUNKS:] or [transcript]
+            transcript[i : i + size] for i in range(0, len(transcript), size)
+        ] or [transcript]
         parts = []
         for n, piece in enumerate(pieces, 1):
             self.progress["saving"] = (
@@ -1150,26 +1262,47 @@ class OrbBrain:
             },
         ]
         try:
-            text = clean_reply(self._complete(prompt, []).get("content") or "")
+            text = clean_reply(
+                self._complete(prompt, [], chat=False).get("content") or ""
+            )
+        except ContextFull:
+            if len(transcript) < 2 * SUMMARY_SMALLEST:
+                return transcript[-3000:]
+            # Too big for the model's memory (e.g. it was loaded with a small context): halves.
+            half = len(transcript) // 2
+            return "\n\n".join(
+                self._summarise_text(part)
+                for part in (transcript[:half], transcript[half:])
+            )
         except RuntimeError:
             text = ""
         return text or transcript[-3000:]
 
     def _offload(self, summary: str) -> str:
+        """Save to Obsidian (memory_offload). A save bigger than one note is split into parts,
+        each saved as its own note ("part 2 of 3"), because JARVIS refuses notes of 15000+
+        characters and a refused save would lose talk that is already out of the window."""
         tool = self.toolbox.has("memory_offload")
         if not tool:
             return ""
         stamp = self._clock().strftime("%Y-%m-%d %H:%M")
-        raw = self.toolbox.call(
-            tool,
-            {
-                "title": f"Orb conversation {stamp}",
-                "content": summary,
-                "kind": "conversation",
-                "tags": ["orb", "conversation"],
-            },
-        )
-        return tool_text(raw)
+        parts = split_for_offload(summary)
+        answers = []
+        for n, part in enumerate(parts, 1):
+            title = f"Orb conversation {stamp}"
+            if len(parts) > 1:
+                title += f" part {n} of {len(parts)}"
+            raw = self.toolbox.call(
+                tool,
+                {
+                    "title": title,
+                    "content": part,
+                    "kind": "conversation",
+                    "tags": ["orb", "conversation"],
+                },
+            )
+            answers.append(tool_text(raw))
+        return "\n".join(answers)
 
     def _remember(self, summary: str) -> None:
         note = (self.memory_note + "\n\n" + summary).strip()

@@ -391,3 +391,42 @@ def test_install_all_and_update_all(tmp_path):
     ]  # one failing does not stop the rest
     updated = installer.update_all()
     assert len(updated) == 2 and all(o["ok"] for o in updated)
+
+
+class _FailingInstaller:
+    """An Add-from-link installer whose install always fails (e.g. the download broke)."""
+
+    def __init__(self) -> None:
+        self._plans = {
+            "p1": SimpleNamespace(title="alice/awesome-gamedev", source="github")
+        }
+        self.installing: dict[str, str] = {}
+
+    def install(self, plan_id: str) -> dict:
+        raise RuntimeError("download failed: connection reset")
+
+    def installed(self) -> list:
+        return []
+
+
+def test_a_failed_add_from_link_install_stays_listed_with_its_reason():
+    """The owner's live test: an entry vanished when its install failed. It must stay,
+    marked 'failed' with the reason, and its plan kept so 'Try again' can re-run it."""
+    import time
+
+    from free_claude_code.application.orb.studio import OrbStudio
+
+    studio = OrbStudio(lambda: "http://127.0.0.1:1234/v1")
+    setattr(studio, "_addons", _FailingInstaller())  # noqa: B010
+    setattr(studio, "addon_results", {})  # noqa: B010
+    studio.install_addon("p1")
+    for _ in range(500):  # the background install fails fast; wait for it
+        if studio.addon_results.get("p1", {}).get("status") != "installing":
+            break
+        time.sleep(0.01)
+    res = studio.addon_status()["results"]["p1"]
+    assert res["status"] == "failed"
+    assert "download failed" in res["error"]
+    assert res["title"] == "alice/awesome-gamedev"  # the entry did not vanish
+    plans = studio._addons._plans  # still there, so Try again works
+    assert "p1" in plans

@@ -677,3 +677,68 @@ def test_jarvis_own_clicks_do_not_count_as_the_owner_coming_back(tmp_path):
     assert pilot.study_allowed() == (True, "")
     idle[0] = 0.5  # someone moved the mouse after the click: the owner
     assert pilot.study_allowed() == (False, "you are using the PC")
+
+
+def test_a_think_that_fills_the_room_is_asked_to_decide_while_working_alone(tmp_path):
+    from free_claude_code.application.orb.brain import DECIDE_NOW
+
+    steps = [WRITE, DONE]
+    bodies = []
+
+    def lm(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if len(bodies) == 1:  # Think used the whole room: no answer, no tool call
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {"content": "<think>" + "hmm, maybe " * 300},
+                            "finish_reason": "length",
+                        }
+                    ]
+                },
+            )
+        name, args = steps.pop(0)
+        call = {
+            "id": str(len(bodies)),
+            "type": "function",
+            "function": {"name": f"jarvis__{name}", "arguments": json.dumps(args)},
+        }
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "", "tool_calls": [call]}}]},
+        )
+
+    pilot, *_ = make(tmp_path, lm=lm)
+    assert pilot.work("run-1", "owner") == "advanced"
+    assert bodies[1]["messages"][-1]["content"] == DECIDE_NOW
+    assert not any(
+        "Keep going" in str(m.get("content")) for b in bodies for m in b["messages"]
+    )
+
+
+def test_jarvis_keeps_his_hands_off_while_the_owner_uses_the_pc(tmp_path):
+    from free_claude_code.application.orb.autopilot import allowed_alone
+
+    lm, bodies = scripted([("desktop_click", {"x": 10, "y": 20}), WRITE, DONE])
+    pilot, jarvis, *_ = make(
+        tmp_path, lm=lm, idle=5.0
+    )  # the owner moved the mouse 5 s ago
+    assert pilot.work("run-1", "owner") == "advanced"  # the rest of the work goes on
+    assert "desktop_click" not in [c[0] for c in jarvis.calls]
+    held = next(m for m in bodies[1]["messages"] if m["role"] == "tool")["content"]
+    assert held.startswith("NOT RUN: the owner is using the mouse and keyboard")
+    # The workflow is parked (no new attempt at the mouse step), but nothing else is frozen.
+    asked = len(bodies)
+    pilot.step()
+    assert len(bodies) == asked and "leave the PC" in pilot.why
+    assert "run-1" in pilot._held_runs()
+    # A minute later the owner has left: the park ends and the workflow is picked again.
+    pilot._idle = lambda: 20 * 60.0
+    pilot._hold_until["run-1"] = pilot._timer() - 1
+    assert "run-1" not in pilot._held_runs()
+    assert pilot.pick() == ("run-1", "owner")
+    # a store page that only exists so the owner can install an extension: never alone
+    assert not allowed_alone("jarvis__youtube_transcript_extension_open")
