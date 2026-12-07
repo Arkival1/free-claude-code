@@ -117,6 +117,17 @@ class Link:
     subpath: str = ""
 
 
+# Owner, repository, dataset and package names as GitHub, Hugging Face, npm and PyPI allow them.
+# They go straight into api.github.com / codeload / raw addresses, so ".." or "x y" must never pass.
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def _checked(*names: str) -> None:
+    for name in names:
+        if not _SAFE_NAME.fullmatch(name) or set(name) == {"."}:
+            raise ValueError(f"{name[:60]!r} is not a valid name in that link.")
+
+
 def parse_link(url: str) -> Link:
     url = str(url or "").strip()
     parts = urlsplit(url)
@@ -128,20 +139,23 @@ def parse_link(url: str) -> Link:
     path = [p for p in parts.path.split("/") if p]
     if host in ("github.com", "www.github.com") and len(path) >= 2:
         owner, repo = path[0], path[1].removesuffix(".git")
+        _checked(owner, repo)
         branch = path[3] if len(path) >= 4 and path[2] == "tree" else ""
         sub = "/".join(path[4:]) if branch else ""
         return Link("github", url, owner, repo, branch, sub)
     if host == "huggingface.co" and len(path) >= 3 and path[0] == "datasets":
+        _checked(path[1], path[2])
         return Link("hf_dataset", url, path[1], path[2])
     if (
         host in ("www.npmjs.com", "npmjs.com")
         and len(path) >= 2
         and path[0] == "package"
     ):
-        return Link(
-            "npm", url, name="/".join(path[1:3]) if path[1].startswith("@") else path[1]
-        )
+        scoped = path[1].startswith("@") and len(path) >= 3
+        _checked(*([path[1][1:], path[2]] if scoped else [path[1]]))
+        return Link("npm", url, name="/".join(path[1:3]) if scoped else path[1])
     if host == "pypi.org" and len(path) >= 2 and path[0] == "project":
+        _checked(path[1])
         return Link("pypi", url, name=path[1])
     if parts.path.rstrip("/").endswith(("/mcp", "/sse")):
         return Link("remote_mcp", url, name=host.split(".")[0])
