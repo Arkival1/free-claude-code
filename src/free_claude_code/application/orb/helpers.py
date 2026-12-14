@@ -168,12 +168,28 @@ def openai_sender(base_url: str, key: str, http: httpx.Client | None = None) -> 
             raise HelperError(
                 f"the helper answered {response.status_code}: {response.text[:200]}"
             )
-        message = ((response.json().get("choices") or [{}])[0].get("message")) or {}
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise HelperError("the helper did not answer in JSON") from exc
+        choices = data.get("choices") if isinstance(data, dict) else None
+        first = choices[0] if isinstance(choices, list) and choices else None
+        message = first.get("message") if isinstance(first, dict) else None
+        message = message if isinstance(message, dict) else {}
+        content = message.get("content")
+        if isinstance(content, list):  # some APIs answer in parts: keep the words
+            content = "".join(
+                str(p.get("text", "")) for p in content if isinstance(p, dict)
+            )
         blocks: list[dict[str, Any]] = []
-        if message.get("content"):
-            blocks.append({"type": "text", "text": message["content"]})
-        for call in message.get("tool_calls") or []:
-            function = call.get("function") or {}
+        if content:
+            blocks.append({"type": "text", "text": str(content)})
+        calls = message.get("tool_calls")
+        for call in calls if isinstance(calls, list) else []:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function")
+            function = function if isinstance(function, dict) else {}
             try:
                 args = json.loads(function.get("arguments") or "{}")
             except ValueError:
@@ -189,6 +205,19 @@ def openai_sender(base_url: str, key: str, http: httpx.Client | None = None) -> 
         return {"content": blocks}
 
     return send
+
+
+def _usable_entry(h: Any) -> bool:
+    """A saved helper with everything asking it needs (a hand-edited file may lack parts)."""
+    if not isinstance(h, dict):
+        return False
+    if not all(isinstance(h.get(k), str) and h[k].strip() for k in ("name", "model")):
+        return False
+    if h.get("kind") == "fcc":
+        return True
+    return h.get("kind") == "openai" and all(
+        isinstance(h.get(k), str) and h[k].strip() for k in ("base_url", "key")
+    )
 
 
 class AiHelpers:
@@ -216,12 +245,15 @@ class AiHelpers:
 
     def _read(self) -> list[dict[str, Any]]:
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-            return [h for h in data.get("helpers", []) if isinstance(h, dict)][
-                :MAX_HELPERS
-            ]
+            data = json.loads(self._path.read_text(encoding="utf-8-sig"))
+            found = data.get("helpers", [])
         except OSError, ValueError, AttributeError:
             return []
+        return (
+            [h for h in found if _usable_entry(h)][:MAX_HELPERS]
+            if isinstance(found, list)
+            else []
+        )
 
     def _write(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)

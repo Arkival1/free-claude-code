@@ -92,28 +92,42 @@ class McpStdioClient:
             name=f"orb-mcp-{self.spec.name}",
             daemon=True,
         ).start()
-        result = self.request(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": CLIENT_INFO,
-            },
-            timeout=max(self._timeout, 60.0),
-        )
-        self.server_info = dict(result.get("serverInfo") or {})
-        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        try:
+            result = self.request(
+                "initialize",
+                {
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "capabilities": {},
+                    "clientInfo": CLIENT_INFO,
+                },
+                timeout=max(self._timeout, 60.0),
+            )
+            info = result.get("serverInfo")
+            self.server_info = dict(info) if isinstance(info, dict) else {}
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except McpError:
+            # A server that never finished starting must not look "running" later.
+            self.close()
+            raise
 
     def list_tools(self) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
+        names: set[str] = set()
         cursor: str | None = None
+        cursors: set[str] = set()
         for _ in range(50):
             params = {"cursor": cursor} if cursor else {}
             result = self.request("tools/list", params)
-            tools.extend(t for t in result.get("tools", []) if isinstance(t, dict))
+            listed = result.get("tools")
+            for t in listed if isinstance(listed, list) else []:
+                name = t.get("name") if isinstance(t, dict) else None
+                if isinstance(name, str) and name not in names:  # each tool once
+                    names.add(name)
+                    tools.append(t)
             cursor = result.get("nextCursor")
-            if not cursor:
-                break
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                break  # the end, or a server repeating the same page
+            cursors.add(cursor)
         return tools
 
     def call_tool(
@@ -201,7 +215,7 @@ class McpStdioClient:
             try:
                 if stream is not None:
                     stream.close()
-            except OSError:
+            except OSError, ValueError:  # already closed, or busy in the reader thread
                 pass
         try:
             process.terminate()
@@ -258,7 +272,10 @@ class McpStdioClient:
                 self._pending.get(request_id) if isinstance(request_id, int) else None
             )
         if answer is not None:
-            answer.put(message)
+            with contextlib.suppress(
+                queue.Full
+            ):  # a repeated answer never blocks the reader
+                answer.put_nowait(message)
 
     def _fail_pending(self, reason: str) -> None:
         with self._lock:

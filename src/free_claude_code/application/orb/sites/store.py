@@ -126,7 +126,7 @@ class SiteStore:
                 "heading": str(data["heading"]),
                 "body": str(data["body"]),
                 "weight": int(data.get("weight", 700))
-                if str(data.get("weight", "700")).isdigit()
+                if str(data.get("weight", "700")).isdecimal()
                 else 700,
                 "tracking": "0",
             }
@@ -278,7 +278,7 @@ class SiteStore:
     # ---------- small edits (used by JARVIS's tools) ----------
     def _find(self, spec: dict[str, Any], which: Any) -> int:
         sections = spec["sections"]
-        if isinstance(which, int) or str(which).isdigit():
+        if isinstance(which, int) or str(which).isdecimal():
             index = int(which)
             if 0 <= index < len(sections):
                 return index

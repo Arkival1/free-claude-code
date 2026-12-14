@@ -143,6 +143,36 @@ def parse_public_apis(markdown: str) -> list[dict[str, str]]:
     return out
 
 
+def _dicts(value: Any) -> dict[str, dict[str, Any]]:
+    """Only the entries a hand-edited (or half-written) file holds correctly."""
+    if not isinstance(value, dict):
+        return {}
+    return {str(k): v for k, v in value.items() if isinstance(v, dict)}
+
+
+def _custom_ok(info: dict[str, Any]) -> bool:
+    return (
+        isinstance(info.get("name"), str)
+        and isinstance(info.get("url"), str)
+        and isinstance(info.get("params"), list)
+        and all(isinstance(p, str) for p in info["params"])
+    )
+
+
+def _pending_ok(item: dict[str, Any]) -> bool:
+    return (
+        isinstance(item.get("api"), str)
+        and isinstance(item.get("sends"), str)
+        and isinstance(item.get("at"), int | float)
+        and item.get("status") in ("waiting", "approved", "refused")
+    )
+
+
+def _fill(url: str, values: Mapping[str, str]) -> str:
+    """Put the values in an address's {name} places (never str.format: "{0}" would crash it)."""
+    return re.sub(r"\{(\w{1,20})\}", lambda m: values.get(m.group(1), ""), url)
+
+
 class ApiLibrary:
     def __init__(
         self,
@@ -165,9 +195,13 @@ class ApiLibrary:
         self._lock = threading.Lock()
         self._last_call: dict[str, float] = {}
         data = self._read()
-        self.settings: dict[str, dict[str, Any]] = data.get("settings", {})
-        self.custom: dict[str, dict[str, Any]] = data.get("custom", {})
-        self.pending: dict[str, dict[str, Any]] = data.get("pending", {})
+        self.settings: dict[str, dict[str, Any]] = _dicts(data.get("settings"))
+        self.custom: dict[str, dict[str, Any]] = {
+            k: v for k, v in _dicts(data.get("custom")).items() if _custom_ok(v)
+        }
+        self.pending: dict[str, dict[str, Any]] = {
+            k: v for k, v in _dicts(data.get("pending")).items() if _pending_ok(v)
+        }
 
     # ---------- storage ----------
     @property
@@ -176,7 +210,7 @@ class ApiLibrary:
 
     def _read(self) -> dict[str, Any]:
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            data = json.loads(self._path.read_text(encoding="utf-8-sig"))
             return data if isinstance(data, dict) else {}
         except OSError, ValueError:
             return {}
@@ -280,8 +314,8 @@ class ApiLibrary:
         key_param: str = "",
     ) -> dict[str, Any]:
         url = url.strip()
-        params = re.findall(r"\{(\w{1,20})\}", url)
-        leftover = re.sub(r"\{\w{1,20}\}", "", url)
+        params = list(dict.fromkeys(re.findall(r"\{([A-Za-z_]\w{0,19})\}", url)))
+        leftover = re.sub(r"\{[A-Za-z_]\w{0,19}\}", "", url)
         if "{" in leftover or "}" in leftover:
             raise ApiError(
                 "Only simple {name} placeholders are allowed in the address."
@@ -362,7 +396,7 @@ class ApiLibrary:
         clean = {}
         for name in info["params"]:
             value = " ".join(str(params.get(name, "")).split())
-            if not _PARAM.match(value):
+            if not _PARAM.match(value) or "://" in value or "www." in value.casefold():
                 raise ApiError(
                     f"{name}: a few plain words please (no links or private details)."
                 )
@@ -471,7 +505,7 @@ class ApiLibrary:
         values.update(
             {k: quote(str(s.get(k, "")), safe="") for k in info.get("extra", [])}
         )
-        url = info["url"].format(**values)
+        url = _fill(info["url"], values)
         if info.get("key_param"):
             url += (
                 "&" if "?" in url else "?"

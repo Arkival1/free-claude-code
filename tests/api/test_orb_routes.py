@@ -106,6 +106,7 @@ def test_orb_chat_models_and_memory_endpoints():
         "compacted": False,
         "model": "m",
         "thinking": "",
+        "pictures": [],  # screenshots JARVIS found in the owner's Database (none here)
     }
     assert client.get("/orb/api/models").json()["models"][0]["id"] == "qwen3.5-4b"
     assert (

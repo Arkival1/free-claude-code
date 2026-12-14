@@ -297,7 +297,16 @@ class OrbStudio:
         }
 
         def work() -> None:
-            out = installer.update_all()
+            try:
+                out = installer.update_all()
+            except Exception as exc:  # never leave the page saying "installing" forever
+                self.addon_results["update_all"] = {
+                    "status": "failed",
+                    "title": "Update all",
+                    "error": str(exc)[:400],
+                }
+                self.activity.note(f"Update all failed: {str(exc)[:120]}", "orb")
+                return
             bad = [o for o in out if not o.get("ok")]
             self.addon_results["update_all"] = {
                 "status": "done" if not bad else "failed",
@@ -346,7 +355,7 @@ class OrbStudio:
         )
 
     def open_library(self) -> dict[str, Any]:
-        """The JARVIS Library page, opened in JARVIS's own browser (its address comes back too)."""
+        """The JARVIS Library page, opened in the owner's own browser (its address comes back too)."""
         return self._jarvis(
             "library_open", {}, "Update JARVIS to 3.10 for the JARVIS Library."
         )

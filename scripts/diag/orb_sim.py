@@ -158,6 +158,8 @@ def start_jarvis(folder: Path, python: str, workspace: Path) -> McpToolbox:
             {
                 "workspace": str(workspace),
                 "data_dir": str(workspace.parent / "data"),
+                # JARVIS 3.11 makes the owner's Database folder: a test one, never the real home folder
+                "database_dir": str(workspace.parent / "database"),
                 "permissions": {"files": True, "web_research": False},
             }
         )

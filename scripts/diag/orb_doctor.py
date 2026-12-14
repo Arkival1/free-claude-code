@@ -391,6 +391,9 @@ def jarvis_live(doc: Doctor, folder: Path, python: str) -> None:
                 {
                     "workspace": str(Path(tmp) / "workspace"),
                     "data_dir": str(Path(tmp) / "data"),
+                    "database_dir": str(
+                        Path(tmp) / "database"
+                    ),  # never the owner's real one
                     "permissions": {"files": True},
                 }
             )

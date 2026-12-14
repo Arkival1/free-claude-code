@@ -10,13 +10,14 @@ from typing import Any
 
 from .mcp_stdio import McpError, McpServerSpec, McpStdioClient
 
-# Always offered when the server has them: memory, notes and the voice bridge.
+# Always offered when the server has them: memory, notes, the owner's Database and the voice bridge.
 ALWAYS_TOOL_PATTERNS = (
     "memory_recall",
     "memory_offload",
     "memory_resume",
     "jarvis_status",
     "obsidian_note",
+    "database_search",
 )
 _WORD = re.compile(r"[a-z0-9]{3,}")
 _STOP = frozenset(
@@ -68,7 +69,8 @@ def lmstudio_mcp_paths(home: Path | None = None) -> list[Path]:
 
 def load_server_specs(path: Path) -> tuple[list[McpServerSpec], list[str]]:
     """Read stdio servers from an mcp.json file. Returns (specs, skipped notes)."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    # utf-8-sig: Notepad can save the file with a byte-order mark in front.
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     specs: list[McpServerSpec] = []
     skipped: list[str] = []
@@ -82,15 +84,26 @@ def load_server_specs(path: Path) -> tuple[list[McpServerSpec], list[str]]:
             skipped.append(f"{name}: only local (command) servers are supported")
             continue
         raw_args = entry.get("args") or []
+        if isinstance(raw_args, str):  # "args": "server.py" means one argument
+            raw_args = [raw_args]
+        if not isinstance(raw_args, list):
+            skipped.append(f"{name}: args must be a list")
+            continue
         raw_env = entry.get("env") or {}
         specs.append(
             McpServerSpec(
                 name=str(name),
                 command=command,
                 args=tuple(
-                    str(a) for a in raw_args if isinstance(a, str | int | float)
+                    str(a)
+                    for a in raw_args
+                    if isinstance(a, str | int | float) and not isinstance(a, bool)
                 ),
-                env={str(k): str(v) for k, v in raw_env.items()}
+                env={
+                    str(k): str(v)
+                    for k, v in raw_env.items()
+                    if isinstance(v, str | int | float) and not isinstance(v, bool)
+                }
                 if isinstance(raw_env, dict)
                 else {},
                 cwd=entry.get("cwd") if isinstance(entry.get("cwd"), str) else None,

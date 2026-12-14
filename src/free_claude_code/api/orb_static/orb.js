@@ -352,6 +352,11 @@
       s.textContent = "Thought"; b.textContent = extra.thinking; d.append(s, b); div.append(d);
     }
     const body = document.createElement("div"); body.textContent = text; div.append(body);
+    for (const src of extra.pictures || []) {   // the owner's own screenshots JARVIS found in their Database
+      if (!String(src).startsWith("data:image/")) continue;
+      const img = document.createElement("img"); img.className = "pic"; img.src = src; img.alt = "From your Database";
+      img.onclick = () => img.classList.toggle("big"); div.append(img);
+    }
     if (extra.tools && extra.tools.length) { const t = document.createElement("div"); t.className = "tools"; t.textContent = "Used: " + extra.tools.join(", "); div.append(t); }
     if (extra.at) { const t = document.createElement("time"); t.textContent = extra.at; div.append(t); }
     log.append(div); log.scrollTop = log.scrollHeight; return div;
@@ -411,7 +416,7 @@
       const data = await api("/orb/api/chat", { text });
       clearInterval(ticker); wait.remove();
       if (data.compacted) { $("info").textContent = "Older conversation saved to Obsidian memory."; bubble("note", "Older part of this chat saved to Obsidian memory."); }
-      bubble("jarvis", data.reply, { tools: data.tools_used, thinking: data.thinking });
+      bubble("jarvis", data.reply, { tools: data.tools_used, thinking: data.thinking, pictures: data.pictures });
       shownChat = "";
       if (data.model) $("chatModel").textContent = data.model;
       setState("idle");

@@ -284,6 +284,7 @@ async def orb_chat(payload: OrbChatPayload, request: Request) -> dict[str, objec
         "compacted": reply.compacted,
         "model": reply.model,
         "thinking": reply.thinking[-4000:],
+        "pictures": [p for p in reply.pictures if p.startswith("data:image/")][:4],
     }
 
 

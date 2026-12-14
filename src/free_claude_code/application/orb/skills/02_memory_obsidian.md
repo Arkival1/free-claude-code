@@ -21,3 +21,9 @@ the vault is not. Old parts of this conversation are saved there automatically.
   Next steps, Related. Link related notes with [[Note Title]].
 - Use tags like #project/name, #person, #idea. Keep the owner's own words for
   quotes, decisions and numbers.
+
+## Keeping it organised
+- `obsidian_tidy` checks the whole vault: folders and the Home page, stray notes filed, missing memories added to
+  the Memory Index, mis-typed links mended, and a real save-and-find test. Run it when the owner asks to
+  organise their notes, or if memory_recall stops finding things.
+- The owner's big files are NOT in the vault: they are in their JARVIS Database folder (database_search).

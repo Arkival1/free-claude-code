@@ -885,6 +885,7 @@ class AddonInstaller:
         if target.exists():
             shutil.rmtree(target)
         target.mkdir(parents=True)
+        root = target.resolve()
         total = 0
         with zipfile.ZipFile(io.BytesIO(r.content)) as z:
             members = z.infolist()
@@ -902,11 +903,8 @@ class AddonInstaller:
                         continue
                     inner = Path(inner.as_posix()[len(sub) + 1 :])
                 dest = (target / inner).resolve()
-                if (
-                    not str(dest).startswith(str(target.resolve()))
-                    or inner.is_absolute()
-                ):
-                    continue  # a path that escapes the folder: never written
+                if inner.is_absolute() or dest == root or not dest.is_relative_to(root):
+                    continue  # a path that escapes the folder (or is the folder): never written
                 total += m.file_size
                 if total > MAX_UNZIPPED_BYTES:
                     raise ValueError("That repository unpacks to over 500 MB.")
@@ -925,12 +923,17 @@ class AddonInstaller:
 
     def _add_to_mcp_json(self, name: str, entry: dict[str, Any]) -> Path:
         path = self._mcp_json()
-        data = json.loads(path.read_text(encoding="utf-8") or "{}")
+        data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
         if not isinstance(data, dict):
             data = {}
+        servers = data.setdefault("mcpServers", {})
+        if not isinstance(servers, dict):
+            raise ValueError(
+                f"LM Studio's tool list ({path}) has a broken mcpServers section. "
+                "Fix it in LM Studio (Program > Edit mcp.json) first; nothing was changed."
+            )
         backup = path.with_name(f"mcp.backup-{time.strftime('%Y%m%d-%H%M%S')}.json")
         shutil.copy2(path, backup)
-        servers = data.setdefault("mcpServers", {})
         if name in servers and servers[name] != entry and name in ("jarvis-clean-v3",):
             raise ValueError("That name is taken by JARVIS himself.")
         servers[name] = entry
@@ -978,9 +981,12 @@ class AddonInstaller:
 
     def installed(self) -> list[dict[str, Any]]:
         try:
-            return list(json.loads(self._records_path.read_text(encoding="utf-8")))
+            data = json.loads(self._records_path.read_text(encoding="utf-8-sig"))
         except OSError, ValueError:
             return []
+        return (
+            [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+        )
 
     def _unique_name(self, name: str, source: str) -> str:
         """Two different links with the same name (two "awesome-gamedev" repos) each keep their own entry."""
@@ -1059,13 +1065,17 @@ class AddonInstaller:
             raise ValueError(f"Nothing called {name!r} was added from a link.")
         if record.get("server"):
             path = self._mcp_json()
-            data = json.loads(path.read_text(encoding="utf-8") or "{}")
-            shutil.copy2(
-                path,
-                path.with_name(f"mcp.backup-{time.strftime('%Y%m%d-%H%M%S')}.json"),
-            )
-            (data.get("mcpServers") or {}).pop(record["server"], None)
-            path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
+            servers = data.get("mcpServers") if isinstance(data, dict) else None
+            if isinstance(servers, dict) and record["server"] in servers:
+                shutil.copy2(
+                    path,
+                    path.with_name(f"mcp.backup-{time.strftime('%Y%m%d-%H%M%S')}.json"),
+                )
+                servers.pop(record["server"], None)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                tmp.replace(path)
             if self.on_change is not None:
                 self.on_change()
         folder = record.get("folder")

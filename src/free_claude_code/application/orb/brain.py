@@ -51,6 +51,11 @@ LOAD_TOOLS_TOOL: dict[str, Any] = {
     },
 }
 LOG_KEEP = 200  # chat lines the orb window can show again after a reload
+SHOWN_TOOLS = (
+    "database_search",
+    "database_read",
+)  # their pictures are the owner's: shown in the chat
+MAX_SHOWN_PICTURES = 4
 
 
 def lms_command() -> str | None:
@@ -161,6 +166,9 @@ class OrbReply:
     compacted: bool = False
     model: str = ""
     thinking: str = ""
+    pictures: list[str] = field(
+        default_factory=list
+    )  # screenshots from the owner's Database, shown in the chat
 
 
 SUMMARY_CHUNK = 24_000  # characters of old talk the model summarises in one go
@@ -584,6 +592,9 @@ class OrbBrain:
         # What the chat shows while JARVIS works: when it started, the step, last tool, searches.
         self.progress: dict[str, Any] = {}
         self._seen: list[tuple[str, str]] = []  # screenshots from this round's tools
+        self._pictures: list[
+            str
+        ] = []  # the owner's own pictures found this turn (shown in the chat)
         self._lock = threading.Lock()
 
     def _reach(self, send: Callable[[], httpx.Response]) -> httpx.Response:
@@ -692,6 +703,7 @@ class OrbBrain:
             self._turn = self.history[-1]
             self._learn_context_size(model)
             reply = OrbReply(text="", compacted=False, model=model)
+            self._pictures = reply.pictures
             fits = self._fitting_tools(text)
             offered = [
                 openai_tool(t)
@@ -1042,7 +1054,7 @@ class OrbBrain:
                 result = self._load_tools(arguments.get("names"))
             else:
                 result = self._call_tool(name, arguments)
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             result = f"ERROR: the arguments for {name} were not valid JSON ({exc})."
         reply.tools_used.append(name)
         if self.on_tool is not None:
@@ -1067,6 +1079,9 @@ class OrbBrain:
         if rich is None:
             return self.toolbox.call(name, arguments)
         result, images = rich(name, arguments)
+        if images and name.endswith(SHOWN_TOOLS):
+            # The owner sees what JARVIS found in their Database (their own screenshots), even if the model can't.
+            self._pictures[:] = (self._pictures + list(images))[-MAX_SHOWN_PICTURES:]
         if images and self.vision is False:
             return result + (
                 "\n(This model cannot see pictures. Use desktop_ui_controls, "
@@ -1098,6 +1113,8 @@ class OrbBrain:
         added, missing = [], []
         for raw in names[:LOAD_TOOLS_MAX]:
             name = str(raw).strip()
+            if not name:
+                continue  # "" would match every tool's name ending
             tool = tools.get(name) or next(
                 (t for n, t in tools.items() if n.endswith(name)), None
             )
@@ -1112,7 +1129,10 @@ class OrbBrain:
         lines = ["Ready to use now:", *added] if added else []
         if missing:
             lines.append("No tool called: " + ", ".join(missing))
-        return "\n".join(lines)
+        return (
+            "\n".join(lines)
+            or 'ERROR: give names as a list, e.g. ["desktop_screenshot"].'
+        )
 
     def _ask_advisor(self, arguments: Mapping[str, Any]) -> str:
         advise = self.advise_fn
