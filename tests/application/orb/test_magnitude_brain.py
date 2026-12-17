@@ -498,14 +498,19 @@ def test_a_picked_magnitude_model_is_kept_for_the_next_start() -> None:
     studio.brain().all_models()  # the owner opened the settings list
     studio.set_model(BIG, MAGNITUDE)
     saved = json.loads(choice_path().read_text(encoding="utf-8"))
-    assert saved == {
-        "server": MAGNITUDE,
-        "model": BIG,
-        "think": "auto",
-        "base_url": MAG,
-        "think_off": THINK_OFF,
-        "in_use": BIG,
-    }
+    assert (
+        saved
+        == {
+            "server": MAGNITUDE,
+            "model": BIG,
+            "think": "auto",
+            "base_url": MAG,
+            "think_off": THINK_OFF,
+            "in_use": BIG,
+            "live_view": True,  # JARVIS 3.12's switches are kept with the pick (on by default)
+            "owner_browser": True,
+        }
+    )
     brain = studio_for(fake).brain()  # FCC restarted
     assert (brain.server, brain.model, brain.base_url) == (MAGNITUDE, BIG, MAG)
 

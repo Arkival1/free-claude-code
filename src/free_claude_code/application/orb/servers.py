@@ -90,6 +90,12 @@ class BrainChoice:
         default_factory=dict
     )  # how to switch thinking off
     in_use: str = ""  # the model the orb last used (JARVIS uses the same one)
+    live_view: bool = (
+        True  # JARVIS 3.12: a fresh look at the screen each step (the owner: on)
+    )
+    owner_browser: bool = (
+        True  # JARVIS 3.12: he may use the owner's browser (the owner: on)
+    )
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -99,6 +105,8 @@ class BrainChoice:
             "base_url": self.base_url,
             "think_off": dict(self.think_off),
             "in_use": self.in_use,
+            "live_view": self.live_view,
+            "owner_browser": self.owner_browser,
         }
 
 
@@ -130,8 +138,18 @@ def clean_choice(data: Any) -> BrainChoice:
     )
     off = data.get("think_off")
     think_off = dict(THINK_OFF) if isinstance(off, dict) and off == THINK_OFF else {}
+    switches = {
+        key: data[key] if isinstance(data.get(key), bool) else True
+        for key in ("live_view", "owner_browser")
+    }
     return BrainChoice(
-        server, model, think, base_url, think_off, _model_id(data.get("in_use"))
+        server,
+        model,
+        think,
+        base_url,
+        think_off,
+        _model_id(data.get("in_use")),
+        **switches,
     )
 
 

@@ -103,6 +103,18 @@ BLOCKED_WHILE_ALONE = (
     "workflow_approve",
     "study_mark",
     "transcript_rename_speaker",
+    # JARVIS 3.12: websites on the owner's screen, Live view and the owner's permissions are for
+    # when the owner is there and asked; studying alone stays in the background.
+    "browser_open",  # browser_open_yours too
+    "browser_look",
+    "browser_read",
+    "browser_scroll",
+    "browser_click",
+    "browser_type",
+    "browser_key",
+    "browser_back",
+    "desktop_screen_live",
+    "orb_owner_grants",
 )
 
 

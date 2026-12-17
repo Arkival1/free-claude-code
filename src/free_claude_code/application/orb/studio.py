@@ -235,6 +235,7 @@ class OrbStudio:
         choice = load_choice()
         if choice is None:
             return
+        brain.live_view, brain.owner_browser = choice.live_view, choice.owner_browser
         brain.set_thinking(choice.think)
         if choice.server in brain.servers and (
             choice.model or choice.server != brain.server
@@ -262,6 +263,26 @@ class OrbStudio:
         else:
             self.remember()
 
+    # ---------- JARVIS 3.12 on the web: Live view and the owner's browser (both on) ----------
+    def web_settings(self) -> dict[str, bool]:
+        brain = self.brain()
+        return {
+            "live_view": bool(getattr(brain, "live_view", True)),
+            "owner_browser": bool(getattr(brain, "owner_browser", True)),
+        }
+
+    def set_web(
+        self, live_view: bool | None = None, owner_browser: bool | None = None
+    ) -> dict[str, bool]:
+        """The owner's switches, kept in ~/.fcc/orb_brain.json for the next start."""
+        brain = self.brain()
+        if live_view is not None:
+            brain.live_view = bool(live_view)
+        if owner_browser is not None:
+            brain.owner_browser = bool(owner_browser)
+        self.remember()
+        return self.web_settings()
+
     def remember(self, pick: str | None = None) -> None:
         """Keep the pick (and the model in use) in ~/.fcc/orb_brain.json: for the next start,
         and for JARVIS, whose own model jobs then use the same model on the same server."""
@@ -283,6 +304,8 @@ class OrbStudio:
             base_url=brain.base_url,
             think_off=brain.thinking_switch(in_use) if in_use else {},
             in_use=in_use,
+            live_view=brain.live_view,
+            owner_browser=brain.owner_browser,
         )
         if old is not None and old.as_json() == choice.as_json():
             return
@@ -462,6 +485,10 @@ class OrbStudio:
             "base_url": brain.base_url if brain else self._base_url_provider(),
             "server": brain.server if brain else server_name(self._base_url_provider()),
             "think": brain.think if brain else "auto",
+            "live_view": bool(getattr(brain, "live_view", True)) if brain else True,
+            "owner_browser": bool(getattr(brain, "owner_browser", True))
+            if brain
+            else True,
             "servers": list(getattr(toolbox, "server_names", []) or []),
             "tool_problems": list(getattr(toolbox, "problems", []) or [])[-5:],
             "progress": dict(brain.progress) if brain else {},

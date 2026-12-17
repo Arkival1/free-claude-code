@@ -21,6 +21,7 @@ from typing import Any, Protocol
 import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
+from .owner_words import approves_risky, grant_key, has_link
 from .servers import (
     LM_STUDIO,
     MAGNITUDE,
@@ -65,6 +66,28 @@ SHOWN_TOOLS = (
     "database_read",
 )  # their pictures are the owner's: shown in the chat
 MAX_SHOWN_PICTURES = 4
+# JARVIS 3.12: the Orb's own tools, never offered to the model, refused if it calls them.
+GRANT_TOOL = "orb_owner_grants"
+LIVE_TOOL = "desktop_screen_live"
+HIDDEN_TOOLS = (GRANT_TOOL, LIVE_TOOL)
+BROWSER_GRANT_SECONDS = (
+    1800  # the owner's browser, for this answer (taken back when it ends)
+)
+RISKY_GRANT_SECONDS = (
+    600  # a button the owner said yes to (send, post, delete, sign in...)
+)
+# The owner sent a link: JARVIS's own-window tools are offered with it.
+LINK_TOOLS = (
+    "browser_open",
+    "browser_look",
+    "browser_scroll",
+    "browser_click",
+    "browser_type",
+)
+
+
+def hidden_tool(name: str) -> bool:
+    return name.split("__")[-1] in HIDDEN_TOOLS
 
 
 def lms_command() -> str | None:
@@ -612,6 +635,9 @@ class OrbBrain:
         # auto: think only for harder jobs; off: never; on: always (models that can switch it)
         self.think = "auto"
         self.effort_level = "normal"
+        # JARVIS 3.12 (the owner: "turn everything on"): he may use the owner's browser, and sees the screen
+        self.owner_browser = True
+        self.live_view = True
         self.toolbox = toolbox
         self.skills = skills
         self.model = model
@@ -859,186 +885,236 @@ class OrbBrain:
     def ask(self, text: str, images: Sequence[str] = ()) -> OrbReply:
         """One turn. images: screenshots sent with the message (data URLs), e.g. from the desktop orb."""
         with self._lock:
-            # A new message: forget an old Stop, but keep one pressed from here on (even while
-            # the start of this message saves older talk to Obsidian).
-            self._stop.clear()
+            # JARVIS 3.12: what the owner allows is given for his own turn only, and always taken back.
+            self._grant_owner(text, self._last_reply())
             try:
-                model = self.current_model()
-            except httpx.HTTPError as exc:
-                raise RuntimeError(
-                    f"Could not reach {self.server} at {self.base_url}: {exc}. "
-                    f"{how_to_start(self.server)}"
-                ) from exc
-            self._note_log({"who": "you", "text": text})
-            if not self.resumed:
-                self.resumed = True
-                self._resume(text)
-            if self._vision_of.get(model) is False:
-                self.vision = False  # Magnitude says this model takes no pictures
-            if images and self.vision is not False:
-                drop_old_images(self.history)
-                self.history.append(
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": text},
-                            *(
-                                {"type": "image_url", "image_url": {"url": url}}
-                                for url in list(images)[-SCREEN_IMAGES:]
-                            ),
-                        ],
-                    }
-                )
-            else:
-                self.history.append({"role": "user", "content": text})
-            self._turn = self.history[-1]
-            self._learn_context_size(model)
-            reply = OrbReply(text="", compacted=False, model=model)
-            self._pictures = reply.pictures
-            fits = self._fitting_tools(text)
-            offered = [
-                openai_tool(t)
-                for t in select_tools(
-                    self.toolbox.tools(),
-                    text,
-                    always=(*ALWAYS_TOOL_PATTERNS, *fits),
-                    limit=self.tool_limit,
-                )
-            ]
-            if self.advise_fn is not None:
-                offered.append(ASK_ADVISOR_TOOL)
-            offered.append(LOAD_TOOLS_TOOL)
-            self._offered = offered  # load_tools adds to this list during the turn
-            self.tool_index = self._index(len(offered) - 1)
-            self._tools_tokens = len(json.dumps(offered)) // 3
-            loaded = self._context_of.get(model)  # what LM Studio says it loaded
-            if loaded and loaded < 2 * self.reply_tokens + self._tools_tokens:
-                # e.g. LM Studio loaded the model with its 4096 default: nothing would fit.
-                self.history.pop()
-                raise RuntimeError(
-                    f"Magnitude holds only {loaded} tokens for {model}: too little for "
-                    "JARVIS's tools. In Magnitude, set its context to 64K (the model's page, "
-                    "Context), then ask again."
-                    if self.server == MAGNITUDE
-                    else f"LM Studio loaded {model} with only {loaded} tokens of "
-                    "memory, too little for JARVIS's tools. In LM Studio, load it with Context "
-                    "Length 50000 (My Models, the gear), then ask again."
-                )
-            reply.compacted = self._make_room()
-            last_key, in_a_row = "", 0
-            stuck = False
-            level = effort_for(text)
-            self.effort = EFFORT[level]
-            self.effort_level = level
-            self._wants_check = bool(CHECKED.search(text))
-            if self._wants_check:  # waits for the self-check's score before answering
-                self.effort = {
-                    **self.effort,
-                    "seconds": max(self.effort["seconds"], CHECKED_SECONDS),
-                }
-            started = time.monotonic()
-            searched: list[tuple[str, set[str]]] = []
-            self.progress = {
-                "started": time.time(),
-                "effort": level,
-                "step": 0,
-                "last_tool": "",
-                "searches": 0,
-            }
-            closing = STOP_LOOPING
-            for _ in range(self.effort.get("rounds", MAX_TOOL_ROUNDS)):
-                if self._stop.is_set():
-                    used = ", ".join(dict.fromkeys(reply.tools_used))
-                    reply.text = "Stopped, sir." + (
-                        f" (I had used: {used}.)" if used else ""
-                    )
-                    break
-                if time.monotonic() - started > self.effort["seconds"]:
-                    closing = TIME_UP
-                    break
-                self.progress["step"] += 1
-                message = self._complete(self._messages(), offered)
-                reply.thinking = thinking_of(message) or reply.thinking
-                calls = message.get("tool_calls") or []
-                if not calls:  # written as text (often inside Think) instead of called?
-                    calls = text_tool_calls(
-                        f"{message.get('content') or ''}\n{thinking_of(message)}",
-                        self._known_tools(),
-                    )
-                    if calls:
-                        message = {**message, "content": ""}
-                if not calls:
-                    reply.text = clean_reply(message.get("content") or "")
-                    break
-                self.history.append(
-                    {
-                        "role": "assistant",
-                        "content": clean_reply(message.get("content") or ""),
-                        "tool_calls": calls,
-                    }
-                )
-                for call in calls:
-                    key = self._call_key(call)
-                    in_a_row = in_a_row + 1 if key == last_key else 1
-                    last_key = key
-                    allowed = (
-                        LOOK_REPEATS_ALLOWED
-                        if any(w in key.split("|")[0] for w in LOOK_WORDS)
-                        else REPEATS_ALLOWED
-                    )
-                    name = str((call.get("function") or {}).get("name") or "")
-                    if self._stop.is_set():  # the owner pressed Stop: run nothing more
-                        self.history.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": str(call.get("id") or name),
-                                "content": "NOT RUN: the owner pressed Stop.",
-                            }
-                        )
-                        continue
-                    refusal = self._search_refusal(call, name, searched)
-                    if in_a_row > allowed:
-                        stuck = stuck or in_a_row > allowed + 1
-                        self.history.append(self._repeat_answer(call))
-                    elif refusal:
-                        self.history.append(
-                            {
-                                "role": "tool",
-                                "tool_call_id": str(call.get("id") or name),
-                                "content": refusal,
-                            }
-                        )
-                    else:
-                        self.progress["last_tool"] = name
-                        self.history.append(self._run_call(call, reply))
-                if self._seen:
-                    drop_old_images(self.history)
-                    self.history.append(screen_message(self._seen))
-                    self._seen = []
-                reply.compacted = self._make_room() or reply.compacted
-                if stuck:
-                    break
-            else:  # every step used, no loop: ask for a full report, not a 4-line one
-                closing = OUT_OF_STEPS
-            if not reply.text:
-                nudge = {"role": "user", "content": closing}
-                final = self._complete([*self._messages(), nudge], [])
-                reply.text = clean_reply(final.get("content") or "")
-            self.progress = {}
-            if not reply.text:
-                reply.text = (
-                    "Done." if reply.tools_used else "I have no answer for that."
-                )
-            self.history.append({"role": "assistant", "content": reply.text})
-            self._note_log(
+                return self._answer(text, images)
+            finally:
+                self._grant_owner(None, "")
+
+    def _last_reply(self) -> str:
+        for message in reversed(self.history):
+            content = message.get("content")
+            if (
+                message.get("role") == "assistant"
+                and isinstance(content, str)
+                and content.strip()
+            ):
+                return content
+        return ""
+
+    def _grant_owner(self, text: str | None, last_reply: str) -> None:
+        """Pass on to JARVIS what the owner allows now (text None: take it all back), with the Orb's key."""
+        tool = self.toolbox.has(GRANT_TOOL)
+        if not tool:
+            return  # an older JARVIS: nothing to pass on
+        browser = (
+            BROWSER_GRANT_SECONDS if text is not None and self.owner_browser else 0
+        )
+        risky = (
+            RISKY_GRANT_SECONDS
+            if text is not None and approves_risky(text, last_reply)
+            else 0
+        )
+        with contextlib.suppress(Exception):
+            self.toolbox.call(
+                tool,
                 {
-                    "who": "jarvis",
-                    "text": reply.text,
-                    "tools": list(reply.tools_used),
-                    "thinking": reply.thinking[-4000:],
+                    "browser_seconds": browser,
+                    "risky_seconds": risky,
+                    "key": grant_key(),
+                },
+            )
+
+    def _visible_tools(self) -> list[Mapping[str, Any]]:
+        return [
+            t for t in self.toolbox.tools() if not hidden_tool(str(t.get("name", "")))
+        ]
+
+    def _answer(self, text: str, images: Sequence[str]) -> OrbReply:
+        # A new message: forget an old Stop, but keep one pressed from here on (even while
+        # the start of this message saves older talk to Obsidian).
+        self._stop.clear()
+        try:
+            model = self.current_model()
+        except httpx.HTTPError as exc:
+            raise RuntimeError(
+                f"Could not reach {self.server} at {self.base_url}: {exc}. "
+                f"{how_to_start(self.server)}"
+            ) from exc
+        self._note_log({"who": "you", "text": text})
+        if not self.resumed:
+            self.resumed = True
+            self._resume(text)
+        if self._vision_of.get(model) is False:
+            self.vision = False  # Magnitude says this model takes no pictures
+        if images and self.vision is not False:
+            drop_old_images(self.history)
+            self.history.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": text},
+                        *(
+                            {"type": "image_url", "image_url": {"url": url}}
+                            for url in list(images)[-SCREEN_IMAGES:]
+                        ),
+                    ],
                 }
             )
-            return reply
+        else:
+            self.history.append({"role": "user", "content": text})
+        self._turn = self.history[-1]
+        self._learn_context_size(model)
+        reply = OrbReply(text="", compacted=False, model=model)
+        self._pictures = reply.pictures
+        fits = self._fitting_tools(text)
+        if has_link(text):
+            fits = [
+                *fits,
+                *LINK_TOOLS,
+            ]  # the owner sent a link: his own window's tools come with it
+        offered = [
+            openai_tool(t)
+            for t in select_tools(
+                self._visible_tools(),
+                text,
+                always=(*ALWAYS_TOOL_PATTERNS, *fits),
+                limit=self.tool_limit,
+            )
+        ]
+        if self.advise_fn is not None:
+            offered.append(ASK_ADVISOR_TOOL)
+        offered.append(LOAD_TOOLS_TOOL)
+        self._offered = offered  # load_tools adds to this list during the turn
+        self.tool_index = self._index(len(offered) - 1)
+        self._tools_tokens = len(json.dumps(offered)) // 3
+        loaded = self._context_of.get(model)  # what LM Studio says it loaded
+        if loaded and loaded < 2 * self.reply_tokens + self._tools_tokens:
+            # e.g. LM Studio loaded the model with its 4096 default: nothing would fit.
+            self.history.pop()
+            raise RuntimeError(
+                f"Magnitude holds only {loaded} tokens for {model}: too little for "
+                "JARVIS's tools. In Magnitude, set its context to 64K (the model's page, "
+                "Context), then ask again."
+                if self.server == MAGNITUDE
+                else f"LM Studio loaded {model} with only {loaded} tokens of "
+                "memory, too little for JARVIS's tools. In LM Studio, load it with Context "
+                "Length 50000 (My Models, the gear), then ask again."
+            )
+        reply.compacted = self._make_room()
+        last_key, in_a_row = "", 0
+        stuck = False
+        level = effort_for(text)
+        self.effort = EFFORT[level]
+        self.effort_level = level
+        self._wants_check = bool(CHECKED.search(text))
+        if self._wants_check:  # waits for the self-check's score before answering
+            self.effort = {
+                **self.effort,
+                "seconds": max(self.effort["seconds"], CHECKED_SECONDS),
+            }
+        started = time.monotonic()
+        searched: list[tuple[str, set[str]]] = []
+        self.progress = {
+            "started": time.time(),
+            "effort": level,
+            "step": 0,
+            "last_tool": "",
+            "searches": 0,
+        }
+        closing = STOP_LOOPING
+        for _ in range(self.effort.get("rounds", MAX_TOOL_ROUNDS)):
+            if self._stop.is_set():
+                used = ", ".join(dict.fromkeys(reply.tools_used))
+                reply.text = "Stopped, sir." + (
+                    f" (I had used: {used}.)" if used else ""
+                )
+                break
+            if time.monotonic() - started > self.effort["seconds"]:
+                closing = TIME_UP
+                break
+            self.progress["step"] += 1
+            message = self._complete(self._messages(), offered)
+            reply.thinking = thinking_of(message) or reply.thinking
+            calls = message.get("tool_calls") or []
+            if not calls:  # written as text (often inside Think) instead of called?
+                calls = text_tool_calls(
+                    f"{message.get('content') or ''}\n{thinking_of(message)}",
+                    self._known_tools(),
+                )
+                if calls:
+                    message = {**message, "content": ""}
+            if not calls:
+                reply.text = clean_reply(message.get("content") or "")
+                break
+            self.history.append(
+                {
+                    "role": "assistant",
+                    "content": clean_reply(message.get("content") or ""),
+                    "tool_calls": calls,
+                }
+            )
+            for call in calls:
+                key = self._call_key(call)
+                in_a_row = in_a_row + 1 if key == last_key else 1
+                last_key = key
+                allowed = (
+                    LOOK_REPEATS_ALLOWED
+                    if any(w in key.split("|")[0] for w in LOOK_WORDS)
+                    else REPEATS_ALLOWED
+                )
+                name = str((call.get("function") or {}).get("name") or "")
+                if self._stop.is_set():  # the owner pressed Stop: run nothing more
+                    self.history.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": str(call.get("id") or name),
+                            "content": "NOT RUN: the owner pressed Stop.",
+                        }
+                    )
+                    continue
+                refusal = self._search_refusal(call, name, searched)
+                if in_a_row > allowed:
+                    stuck = stuck or in_a_row > allowed + 1
+                    self.history.append(self._repeat_answer(call))
+                elif refusal:
+                    self.history.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": str(call.get("id") or name),
+                            "content": refusal,
+                        }
+                    )
+                else:
+                    self.progress["last_tool"] = name
+                    self.history.append(self._run_call(call, reply))
+            if self._seen:
+                drop_old_images(self.history)
+                self.history.append(screen_message(self._seen))
+                self._seen = []
+            reply.compacted = self._make_room() or reply.compacted
+            if stuck:
+                break
+        else:  # every step used, no loop: ask for a full report, not a 4-line one
+            closing = OUT_OF_STEPS
+        if not reply.text:
+            nudge = {"role": "user", "content": closing}
+            final = self._complete([*self._messages(), nudge], [])
+            reply.text = clean_reply(final.get("content") or "")
+        self.progress = {}
+        if not reply.text:
+            reply.text = "Done." if reply.tools_used else "I have no answer for that."
+        self.history.append({"role": "assistant", "content": reply.text})
+        self._note_log(
+            {
+                "who": "jarvis",
+                "text": reply.text,
+                "tools": list(reply.tools_used),
+                "thinking": reply.thinking[-4000:],
+            }
+        )
+        return reply
 
     def stop(self) -> None:
         """The owner pressed Stop: finish after the current step."""
@@ -1261,7 +1337,12 @@ class OrbBrain:
                     **arguments,
                     "check": True,
                 }  # the owner asked for the test/score
-            if name == ADVISOR_TOOL_NAME:
+            if hidden_tool(name):
+                result = (
+                    "NOT RUN: that is the Orb's own tool. What the owner allows comes only from "
+                    "the owner."
+                )
+            elif name == ADVISOR_TOOL_NAME:
                 result = self._ask_advisor(arguments)
             elif name == LOAD_TOOLS_NAME:
                 result = self._load_tools(arguments.get("names"))
@@ -1306,7 +1387,7 @@ class OrbBrain:
     def _index(self, shown: int) -> str:
         """Every tool's name (cheap: about 5 tokens each). Full descriptions are sent only
         for the tools that fit this message; load_tools fetches any of the others."""
-        names = sorted(str(t.get("name", "")) for t in self.toolbox.tools())
+        names = sorted(str(t.get("name", "")) for t in self._visible_tools())
         if not names:
             return ""
         return (
@@ -1321,7 +1402,7 @@ class OrbBrain:
             names = [names]
         if not isinstance(names, list) or not names:
             return 'ERROR: give names as a list, e.g. ["desktop_screenshot"].'
-        tools = {str(t.get("name", "")): t for t in self.toolbox.tools()}
+        tools = {str(t.get("name", "")): t for t in self._visible_tools()}
         have = {o["function"]["name"] for o in self._offered}
         added, missing = [], []
         for raw in names[:LOAD_TOOLS_MAX]:
