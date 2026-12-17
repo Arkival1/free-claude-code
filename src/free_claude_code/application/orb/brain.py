@@ -76,6 +76,12 @@ BROWSER_GRANT_SECONDS = (
 RISKY_GRANT_SECONDS = (
     600  # a button the owner said yes to (send, post, delete, sign in...)
 )
+# Live view (the owner: on): a fresh picture of his screen with each message and step, when it changed.
+# It starts with LOOK_TEXT's opening words, so an older one shrinks to a short note like screenshots do.
+LIVE_TEXT = (
+    "Here is the screen from the live view: the owner's screen right now. Use it to see what is "
+    "happening; do not describe it unless asked."
+)
 # The owner sent a link: JARVIS's own-window tools are offered with it.
 LINK_TOOLS = (
     "browser_open",
@@ -926,6 +932,32 @@ class OrbBrain:
                 },
             )
 
+    def _live_look(self, force: bool) -> None:
+        """Live view: add a fresh picture of the owner's screen, if JARVIS says it changed (or force).
+        Not when it is switched off, the model can't see, or JARVIS is older than 3.12."""
+        if not self.live_view or self.vision is False:
+            return
+        tool = self.toolbox.has(LIVE_TOOL)
+        rich = getattr(self.toolbox, "call_rich", None)
+        if not tool or rich is None:
+            return
+        try:
+            _, images = rich(tool, {"force": force})
+        except Exception:
+            return
+        if not images:
+            return  # the screen hasn't changed: the last picture still stands
+        drop_old_images(self.history)
+        self.history.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": LIVE_TEXT},
+                    {"type": "image_url", "image_url": {"url": images[-1]}},
+                ],
+            }
+        )
+
     def _visible_tools(self) -> list[Mapping[str, Any]]:
         return [
             t for t in self.toolbox.tools() if not hidden_tool(str(t.get("name", "")))
@@ -965,6 +997,10 @@ class OrbBrain:
         else:
             self.history.append({"role": "user", "content": text})
         self._turn = self.history[-1]
+        # The owner's own picture (What do you think?) wins over Live view for this whole answer.
+        live = not images
+        if live:
+            self._live_look(force=not has_images(self.history))
         self._learn_context_size(model)
         reply = OrbReply(text="", compacted=False, model=model)
         self._pictures = reply.pictures
@@ -1093,6 +1129,10 @@ class OrbBrain:
                 drop_old_images(self.history)
                 self.history.append(screen_message(self._seen))
                 self._seen = []
+            elif (
+                live
+            ):  # a step that brought no picture of its own: look at the screen again
+                self._live_look(force=False)
             reply.compacted = self._make_room() or reply.compacted
             if stuck:
                 break

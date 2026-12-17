@@ -17,6 +17,7 @@ import pytest
 
 from free_claude_code.application.orb import OrbBrain, OrbStudio
 from free_claude_code.application.orb.autopilot import allowed_alone
+from free_claude_code.application.orb.brain import OLD_SCREEN
 from free_claude_code.application.orb.owner_words import (
     ASK_WORDS,
     approves_risky,
@@ -257,6 +258,159 @@ def test_web_switches_are_kept_after_a_restart() -> None:
     assert again.web_settings() == {"live_view": False, "owner_browser": True}
     assert again.brain().live_view is False
     assert again.status()["live_view"] is False
+
+
+# ---------------------------------------------------------------- Live view
+
+OWNER_PIC = "data:image/jpeg;base64,T1dORVI="
+PIC1 = "data:image/jpeg;base64,UElDMQ=="
+PIC2 = "data:image/jpeg;base64,UElDMg=="
+PIC3 = "data:image/jpeg;base64,UElDMw=="
+
+
+def pictures(request: dict[str, Any]) -> list[str]:
+    return [
+        part["image_url"]["url"]
+        for m in request["messages"]
+        if isinstance(m.get("content"), list)
+        for part in m["content"]
+        if isinstance(part, dict) and part.get("type") == "image_url"
+    ]
+
+
+def live_calls(jarvis: FakeJarvis) -> list[dict[str, Any]]:
+    return [a for n, a in jarvis.calls if n == "desktop_screen_live"]
+
+
+def test_live_view_sends_a_picture_with_the_owners_message() -> None:
+    model, jarvis = Model(), FakeJarvis(screen=[PIC1])
+    make(model, jarvis).ask("what am I doing wrong here?")
+    assert pictures(model.requests[0]) == [PIC1]
+    assert live_calls(jarvis)[0] == {
+        "force": True
+    }  # no picture yet in the talk: always one
+
+
+def test_live_view_sends_a_new_picture_after_a_step_only_when_the_screen_changed() -> (
+    None
+):
+    model = Model(
+        [
+            call("web_open", {"address_or_search": "godot"}),
+            call("web_open", {"address_or_search": "godot signals"}),
+            {"content": "Done."},
+        ]
+    )
+    jarvis = FakeJarvis(
+        screen=[PIC1, None, PIC2]
+    )  # start, unchanged after step 1, changed after step 2
+    make(model, jarvis).ask("look up godot signals while I work")
+    assert [pictures(r) for r in model.requests] == [[PIC1], [PIC1], [PIC2]]
+    assert live_calls(jarvis) == [{"force": True}, {"force": False}, {"force": False}]
+
+
+def test_only_the_newest_live_picture_stays() -> None:
+    model = Model(
+        [
+            call("web_open", {"address_or_search": "godot"}),
+            call("web_open", {"address_or_search": "godot signals"}),
+            {"content": "Done."},
+        ]
+    )
+    jarvis = FakeJarvis(screen=[PIC1, PIC2, PIC3])
+    make(model, jarvis).ask("watch me work")
+    last = model.requests[-1]["messages"]
+    assert pictures(model.requests[-1]) == [PIC3]
+    old = [m["content"] for m in last if m.get("content") == OLD_SCREEN]
+    assert len(old) == 2  # the two older live pictures shrank to the short note
+    assert not any(
+        "live view" in str(m.get("content"))
+        for m in last
+        if m.get("content") == OLD_SCREEN
+    )
+
+
+def test_live_view_off_sends_none() -> None:
+    model, jarvis = Model(), FakeJarvis(screen=[PIC1])
+    brain = make(model, jarvis)
+    brain.live_view = False
+    brain.ask("hi")
+    assert live_calls(jarvis) == [] and pictures(model.requests[0]) == []
+
+
+def test_owner_pictures_win_over_live_view() -> None:
+    model, jarvis = Model(), FakeJarvis(screen=[PIC1])
+    make(model, jarvis).ask("what do you think?", images=[OWNER_PIC])
+    assert pictures(model.requests[0]) == [OWNER_PIC]
+    assert live_calls(jarvis) == []
+
+
+def test_owner_picture_is_kept_through_the_steps_of_that_answer() -> None:
+    model = Model(
+        [
+            call("web_open", {"address_or_search": "godot tilemap"}),
+            {"content": "That's a TileMap layer."},
+        ]
+    )
+    jarvis = FakeJarvis(screen=[PIC1, PIC2])
+    make(model, jarvis).ask("what is this?", images=[OWNER_PIC])
+    assert [pictures(r) for r in model.requests] == [[OWNER_PIC], [OWNER_PIC]]
+    assert live_calls(jarvis) == []  # his picture is the one being asked about
+
+
+def test_live_view_comes_back_on_the_next_message() -> None:
+    model = Model([{"content": "A TileMap."}, {"content": "Yes."}])
+    jarvis = FakeJarvis(screen=[PIC1])
+    brain = make(model, jarvis)
+    brain.ask("what is this?", images=[OWNER_PIC])
+    brain.ask("and is my screen ok?")
+    assert pictures(model.requests[1]) == [PIC1]
+
+
+def test_a_model_that_cannot_see_gets_no_live_pictures() -> None:
+    model, jarvis = Model(), FakeJarvis(screen=[PIC1])
+    brain = make(model, jarvis)
+    brain.vision = False
+    brain.ask("hi")
+    assert live_calls(jarvis) == [] and pictures(model.requests[0]) == []
+
+
+def test_a_step_that_brought_its_own_picture_takes_no_live_one() -> None:
+    class PictureTools(FakeJarvis):
+        def call_rich(
+            self, name: str, arguments: Mapping[str, Any]
+        ) -> tuple[str, list[str]]:
+            if name == "browser_open":
+                self.calls.append((name, dict(arguments)))
+                return json.dumps({"ok": True}), [PIC2]
+            return super().call_rich(name, arguments)
+
+    model = Model(
+        [
+            call("browser_open", {"address_or_search": "https://godotengine.org"}),
+            {"content": "There."},
+        ]
+    )
+    jarvis = PictureTools(screen=[PIC1, PIC1])
+    make(model, jarvis).ask("open https://godotengine.org")
+    assert (
+        len(live_calls(jarvis)) == 1
+    )  # only at the start: his window's picture is the live one
+    assert pictures(model.requests[1]) == [PIC2]
+
+
+def test_live_view_never_reaches_the_advisor() -> None:
+    asked: list[str] = []
+    model = Model(
+        [
+            call("ask_advisor", {"question": "is this Godot code right?"}),
+            {"content": "Ok."},
+        ]
+    )
+    brain = make(model, FakeJarvis(screen=[PIC1, PIC1]))
+    brain.advise_fn = lambda question: asked.append(question) or "Looks fine."
+    brain.ask("check my code")
+    assert asked and all("data:image" not in q for q in asked)
 
 
 # ---------------------------------------------------------------- generated
