@@ -13,6 +13,17 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.14: JARVIS uses websites on your screen. Send him a link, or say
+"go on the web" or "search for ...": he opens it in his own browser window
+and scrolls, clicks, types and goes back, seeing each step as he goes. He uses
+your own browser when you ask (gear: "JARVIS may use my browser", on).
+Live view (gear, on): he gets a fresh look at your screen with each message
+and step, only when it changed; a red "Live" light shows in the chat. The
+pictures stay on this PC and are never saved. Your rules: he never buys or
+pays, never types passwords or card numbers, and asks first before he sends,
+posts, deletes or signs in (say yes in the chat and he presses it).
+Best with JARVIS 3.12.0 (its own download); without it the Orb works as before.
+
 New in 6.13: JARVIS can think with MAGNITUDE's models. Open Magnitude, then
 in the Orb press the gear, Model, and pick a model marked "(Magnitude)", e.g.
 your Qwen4 35B. JARVIS keeps all his tools and his Obsidian memory. The Orb
