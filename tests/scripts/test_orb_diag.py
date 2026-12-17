@@ -49,6 +49,14 @@ def test_fcc_tool_names_finds_what_the_orb_asks_jarvis_for() -> None:
         "workflow_status",
         "research_settings",
         "knowledge_search",
+        # JARVIS 3.12: the Orb's own tools and the tools a link brings
+        "desktop_screen_live",
+        "orb_owner_grants",
+        "browser_open",
+        "browser_scroll",
+        # the autopilot's must-haves and the tools whose pictures the chat shows
+        "study_add",
+        "database_search",
     ):
         assert name in asked, name
     assert all(":" in where for places in asked.values() for where in places)

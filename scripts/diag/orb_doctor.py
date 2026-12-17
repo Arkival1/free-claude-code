@@ -39,7 +39,16 @@ TOOL_NAME = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)+$")
 # Calls whose first string argument is a JARVIS tool name.
 TOOL_CALLS = {"has", "_tool", "_jarvis", "call_tool", "call_tool_rich"}
 # Module constants that list JARVIS tool names.
-TOOL_LISTS = {"ALWAYS_TOOL_PATTERNS", "LOCAL_SEARCHES", "NOT_A_SEARCH"}
+TOOL_LISTS = {
+    "ALWAYS_TOOL_PATTERNS",
+    "LOCAL_SEARCHES",
+    "NOT_A_SEARCH",
+    "LINK_TOOLS",
+    "MUST_TOOLS",
+    "SHOWN_TOOLS",
+}
+# Module constants named like LIVE_TOOL hold one JARVIS tool name.
+TOOL_SUFFIX = "_TOOL"
 NOTE_LIMIT = 15_000  # JARVIS's memory_offload refuses notes this long
 
 
@@ -223,6 +232,10 @@ def fcc_tool_names() -> dict[str, list[str]]:
                     for item in node.value.elts:
                         if isinstance(item, ast.Constant):
                             note(item.value, f"{rel}:{item.lineno}")
+                elif any(n.endswith(TOOL_SUFFIX) for n in names) and isinstance(
+                    node.value, ast.Constant
+                ):
+                    note(node.value.value, f"{rel}:{node.lineno}")
     return found
 
 
@@ -357,7 +370,8 @@ def cross_check(doc: Doctor, tools: list[str]) -> None:
             "fcc-asks-jarvis",
             "warn",
             f"FCC asks JARVIS for {len(missing)} tool(s) JARVIS does not have: {listing}",
-            "Rename them in FCC to the real JARVIS tool, or drop them if no longer used.",
+            "If JARVIS is older than this FCC expects, update JARVIS (its own download). "
+            "Otherwise rename them in FCC to the real JARVIS tool, or drop them if no longer used.",
             missing=missing,
         )
     else:

@@ -66,6 +66,11 @@ commit it as the baseline, edit there, and ship with the `jarvis-release` skill.
 | Random crash while saving under load | shared temp file name between writers | JARVIS `atomic.write_atomic` for every save |
 | Update "did nothing" | ran START_JARVIS from Downloads, or old Orb | START_JARVIS shows version + folder; Orb title is "JARVIS Orb" |
 | Windows blocked a .bat | Smart App Control / mark of the web | tell the owner to Unblock in Properties or use curl; never to turn SAC off |
+| A link he sent was "looked up" instead of opened, or he never scrolls | JARVIS older than 3.12 (no `browser_open`/`browser_scroll`) | `jarvis_status` version; JARVIS 3.12 `browser_*` tools work HIS window (public https only); a link adds them to the offered tools (`LINK_TOOLS` in `brain.py`) |
+| "ask the owner first" for Send/Post/Sign in although he said yes | the yes was not a plain yes to a question that named the button | FCC `owner_words.approves_risky` (yes at the start, no "no/wait/don't", last reply asked with '?'); the grant lasts the owner's turn only (`_grant_owner`) |
+| He refuses Buy/Pay/Donate/Checkout even when told | the owner's rule (2026-12-17), never a bug | JARVIS `jarvis_browser.NEVER_WORDS` / `MONEY_PATH`; do not loosen |
+| "The owner's browser is his right now" | "JARVIS may use my browser" off, or JARVIS started without FCC's key | Orb gear switch (`/orb/api/web`, owner token); key `~/.fcc/orb_grant.key` read by JARVIS (`JARVIS_ORB_KEY_FILE`) |
+| He doesn't see the screen / no red Live light | Live view off, a model without pictures, or JARVIS < 3.12 (`desktop_screen_live`) | Orb gear or gold orb right-click (`/orb/api/live_view`); `brain._live_look`; a password manager in front sends no picture |
 
 ## Common mistakes
 - Diagnosing from FCC alone: half the bugs are JARVIS-side or name drift. Always pass a JARVIS.
