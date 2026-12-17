@@ -1,6 +1,7 @@
 # JARVIS on the web, and seeing the screen live
 
-Date: 2026-12-17. Status: waiting for the owner's approval.
+Date: 2026-12-17. Status: approved by the owner on 2026-12-17, with "Turn everything on by default"
+(see "Owner's changes" below).
 Touches: JARVIS (MCP server, next version 3.12.0) and the FCC Orb (next version 6.14.0).
 
 ## What the owner asked for, in their words
@@ -10,6 +11,20 @@ Touches: JARVIS (MCP server, next version 3.12.0) and the FCC Orb (next version 
 - Asked where he should browse (his own window, the owner's browser, or mixed): "Both"
 - "and he can search up things online ect the last time I used him he didn't scroll so also give
   him the ability to scroll"
+
+## Owner's changes (2026-12-17): "Turn everything on by default"
+
+- Live view of the whole screen is **on by default** (a switch turns it off; the red dot shows it).
+- Using the owner's browser is **allowed by default** (a switch turns it off): for a web job the
+  owner gives him, JARVIS picks his own window or the owner's browser, whichever fits (the owner's
+  browser for sites the owner is logged into, or when the owner says so); his own window otherwise,
+  because it leaves the owner's mouse free.
+- Buy, pay, checkout, send, post, delete, subscribe and sign in are **allowed after the owner says
+  yes in the chat**: JARVIS asks ("Shall I press Buy now?") and presses it when the owner's next
+  message agrees. Before, he would have left those buttons for the owner to press.
+- Kept on purpose (told to the owner): he never types passwords or card numbers (the owner types
+  them), and pictures of the screen never leave the PC or get saved.
+- Unchanged: studying alone (autopilot) stays in the background.
 
 ## Why (as understood)
 
