@@ -23,9 +23,11 @@ Pillow. FCC: Python 3.14, httpx, FastAPI, plain JS (orb.js).
 - Defaults: Live view **on**, owner's browser **on**; both switchable in the Orb and kept in
   `~/.fcc/orb_brain.json` (keys `live_view`, `owner_browser`).
 - JARVIS never types into password or card fields; pictures never saved to disk, never sent to online helpers.
-- Risky words (buttons, links, Enter in a form): buy, pay, purchase, checkout, check out, place order,
-  order now, send, post, publish, tweet, reply, comment, share, delete, subscribe, sign in, log in, login,
-  sign up, register, install, download, upload, donate, transfer.
+- NEVER words (pressed by nobody but the owner, no yes unlocks them; the owner: "He can't buy or pay"):
+  buy, pay, purchase, checkout, check out, place order, order now, donate, transfer, install, download.
+- ASK words (pressed only after the owner's yes in the chat): send, post, publish, tweet, reply, comment,
+  share, delete, subscribe, sign in, log in, login, sign up, register, upload.
+- Both lists apply to buttons, links and Enter in a form.
 - His window only opens web pages: https public addresses (http upgraded), plus the JARVIS Library; never
   file:, chrome:, private network addresses; downloads denied.
 - Pictures: JPEG, at most 1280 px wide, quality 60. Live view sends one only when the screen changed.
@@ -95,8 +97,10 @@ Pillow. FCC: Python 3.14, httpx, FastAPI, plain JS (orb.js).
 - [ ] **Step 1: Write failing tests:** `test_scroll_moves_the_page_and_shows_what_is_now_in_view`,
   `test_scroll_to_text`, `test_click_a_button_by_number`, `test_type_in_a_search_box_and_press_enter`,
   `test_a_stale_number_from_another_page_is_refused`,
-  `test_risky_buttons_need_the_owners_yes` (each risky word refused with "ask the owner"; allowed when
-  `grants.risky_ok()`), `test_enter_in_a_risky_form_needs_the_owners_yes`,
+  `test_ask_buttons_need_the_owners_yes` (each ASK word refused with "ask the owner"; allowed when
+  `grants.risky_ok()`), `test_money_buttons_are_never_pressed_even_with_a_yes` (every NEVER word refused
+  while `grants.risky_ok()` is True), `test_enter_in_a_risky_form_needs_the_owners_yes` (and never in a
+  checkout or payment form),
   `test_password_and_card_fields_are_never_typed_into` (type=password, autocomplete cc-number/cc-csc/current-password,
   names card/cvv/cvc/security code/iban/password), `test_private_and_file_addresses_are_refused`,
   plus generated `test_item_labels_never_crash_the_risk_check` (300 seeds, junk labels).

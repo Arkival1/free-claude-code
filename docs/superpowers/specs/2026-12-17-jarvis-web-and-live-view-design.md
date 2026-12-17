@@ -22,6 +22,11 @@ Touches: JARVIS (MCP server, next version 3.12.0) and the FCC Orb (next version 
 - Buy, pay, checkout, send, post, delete, subscribe and sign in are **allowed after the owner says
   yes in the chat**: JARVIS asks ("Shall I press Buy now?") and presses it when the owner's next
   message agrees. Before, he would have left those buttons for the owner to press.
+- Then the owner said **"He can't buy or pay"**: buy, pay, purchase, checkout, place order, order now,
+  donate and money transfers are **never** pressed by JARVIS, not even after a yes: he tells the owner to
+  press them. Install and download stay never too (installing software was already the owner's job).
+  The yes in the chat now covers only: send, post, publish, tweet, reply, comment, share, delete,
+  subscribe, sign in, log in, sign up, register, upload.
 - Kept on purpose (told to the owner): he never types passwords or card numbers (the owner types
   them), and pictures of the screen never leave the PC or get saved.
 - Unchanged: studying alone (autopilot) stays in the background.
