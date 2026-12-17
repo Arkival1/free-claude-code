@@ -37,6 +37,10 @@ class FakeBrain(OrbBrain):
     def list_models(self) -> list[dict[str, object]]:
         return [{"id": "qwen3.5-4b", "loaded": True}]
 
+    def all_models(self) -> list[dict[str, object]]:
+        # Only this fake's list: a real Magnitude on this PC must not change the test.
+        return [{**m, "server": "LM Studio"} for m in self.list_models()]
+
     def new_conversation(self) -> str:
         return "Saved note 'Orb conversation'"
 

@@ -21,6 +21,15 @@ from typing import Any, Protocol
 import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
+from .servers import (
+    LM_STUDIO,
+    MAGNITUDE,
+    THINK_MODES,
+    how_to_start,
+    model_size,
+    server_name,
+    start_magnitude,
+)
 from .toolbox import ALWAYS_TOOL_PATTERNS, openai_tool, select_tools
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -430,13 +439,52 @@ def split_for_offload(text: str, limit: int = OFFLOAD_NOTE_CHARS) -> list[str]:
     return parts
 
 
-def plain_lmstudio_error(status: int, text: str) -> str:
-    """One line the owner can act on, then LM Studio's own words (shortened) for whoever helps."""
+# Magnitude's error texts (seen from Magnitude 0.3.36), and one plain line for each.
+_MAGNITUDE_ERRORS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("model_not_found", "is not installed", "no model is currently loaded"),
+        "Magnitude does not have the model picked in the orb settings. Pick JARVIS's model "
+        "again (the gear, Model), then ask again.",
+    ),
+    (
+        (
+            "out of memory",
+            "not enough memory",
+            "insufficient memory",
+            "doesn't fit",
+            "does not fit",
+            "failed to allocate",
+            "outofdevicememory",
+        ),
+        "Magnitude ran out of memory for the model. Close big programs (games, a browser with "
+        "many tabs), or pick a smaller quant in Magnitude, then ask again.",
+    ),
+    (
+        ("failed to load", "could not load", "error loading model"),
+        "Magnitude could not load the model. In Magnitude, open Models and press Load on it, "
+        "then ask again.",
+    ),
+    (
+        ("context_length_exceeded", "prompt is too long", "context"),
+        "The conversation is too long for the model's memory in Magnitude. Start a New chat "
+        "(it is saved to Obsidian first), then ask again.",
+    ),
+)
+
+
+def plain_lmstudio_error(status: int, text: str, server: str = LM_STUDIO) -> str:
+    """One line the owner can act on, then the server's own words (shortened) for whoever helps."""
     low = text.casefold()
-    for words, plain in _LMS_ERRORS:
+    for words, plain in _MAGNITUDE_ERRORS if server == MAGNITUDE else _LMS_ERRORS:
         if any(w in low for w in words):
-            return f"{plain} (LM Studio said: {text.strip()[:160]})"
-    return f"LM Studio answered {status}: {text.strip()[:300]}"
+            return f"{plain} ({server} said: {text.strip()[:160]})"
+    return f"{server} answered {status}: {text.strip()[:300]}"
+
+
+def context_from_error(text: str) -> int | None:
+    """The real context size a too-long error names ("... in a 32768-token context")."""
+    found = re.search(r"(\d{4,7})[- ]token context", text)
+    return int(found.group(1)) if found else None
 
 
 def clean_reply(text: str) -> str:
@@ -553,9 +601,17 @@ class OrbBrain:
         tool_limit: int = 14,
         http: httpx.Client | None = None,
         clock: Callable[[], datetime] = datetime.now,
-        starter: Callable[[], bool] = start_lmstudio,
+        starter: Callable[[], bool] | None = None,
+        servers: Mapping[str, str] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        # The model servers the owner can pick from (name -> address): LM Studio, Magnitude.
+        self.servers: dict[str, str] = {
+            name: url.rstrip("/") for name, url in (servers or {}).items()
+        } or {server_name(self.base_url): self.base_url}
+        # auto: think only for harder jobs; off: never; on: always (models that can switch it)
+        self.think = "auto"
+        self.effort_level = "normal"
         self.toolbox = toolbox
         self.skills = skills
         self.model = model
@@ -583,6 +639,14 @@ class OrbBrain:
         self._context_of: dict[
             str, int
         ] = {}  # model -> context length LM Studio reports
+        self._vision_of: dict[
+            str, bool
+        ] = {}  # model -> takes pictures (Magnitude says)
+        self._think_off: dict[
+            str, dict[str, str]
+        ] = {}  # model -> what switches its thinking off
+        self._names: dict[str, str] = {}  # model -> the name Magnitude shows
+        self._looked_up: set[str] = set()  # models already looked up for their switch
         self._turn: dict[str, Any] | None = (
             None  # the owner's message this turn started with
         )
@@ -597,19 +661,149 @@ class OrbBrain:
         ] = []  # the owner's own pictures found this turn (shown in the chat)
         self._lock = threading.Lock()
 
+    @property
+    def server(self) -> str:
+        """The model server in use: "LM Studio" or "Magnitude"."""
+        for name, url in self.servers.items():
+            if url == self.base_url:
+                return name
+        return server_name(self.base_url)
+
+    def _start_server(self) -> bool:
+        if self._starter is not None:
+            return self._starter()
+        if self.server == MAGNITUDE:
+            return start_magnitude(self.base_url)
+        return start_lmstudio()
+
     def _reach(self, send: Callable[[], httpx.Response]) -> httpx.Response:
-        """Send a request to LM Studio, starting its server once if it is not running."""
+        """Send a request to the model server, starting it once if it is not running."""
         try:
             return send()
         except httpx.ConnectError:
-            if self._started_server or not self._starter():
+            if self._started_server or not self._start_server():
                 raise
             self._started_server = True
             return send()
 
+    def use(self, server: str | None, model: str | None) -> None:
+        """Switch to a model the owner picked (and its server). model None: the loaded one."""
+        url = self.servers.get(server or "")
+        if url and url != self.base_url:
+            self.base_url = url
+            self._started_server = False
+        if (model or None) != self.model:
+            self.vision = None  # a new model may see pictures the old one couldn't
+        self.model = model or None
+
+    def _learn(self, entry: Mapping[str, Any]) -> None:
+        """What Magnitude's model list says about a model: how much it holds, if it sees
+        pictures, and how to switch its thinking off (Qwen 3.5 ignores /no_think)."""
+        model = entry["id"]
+        if isinstance(entry.get("name"), str) and entry["name"].strip():
+            self._names[model] = entry["name"].strip()[:120]
+        size = entry.get("context_length")
+        if isinstance(size, int) and not isinstance(size, bool) and size >= 2048:
+            # Magnitude says what it will hold (262K for an "Automatic" qwen3.5): use what
+            # the orb is set to when that is smaller, so every message stays quick.
+            self._context_of[model] = min(size, self.context_tokens)
+        arch = entry.get("architecture")
+        if isinstance(arch, dict) and isinstance(arch.get("input_modalities"), list):
+            self._vision_of[model] = "image" in arch["input_modalities"]
+        params = entry.get("supported_parameters")
+        reasoning = entry.get("reasoning")
+        efforts = (
+            reasoning.get("supported_efforts") if isinstance(reasoning, dict) else None
+        )
+        if (
+            isinstance(params, list)
+            and "reasoning_effort" in params
+            and isinstance(efforts, list)
+            and "none" in efforts
+        ):
+            self._think_off[model] = {"reasoning_effort": "none"}
+
+    def _openai_models(self, base: str, *, reach: bool) -> list[dict[str, Any]]:
+        """A server's /models list (Magnitude's, or LM Studio's when its native API fails)."""
+
+        def get() -> httpx.Response:
+            return self._http.get(f"{base}/models", timeout=5.0)
+
+        response = self._reach(get) if reach else get()
+        response.raise_for_status()
+        models = []
+        for m in response.json().get("data", []):
+            if (
+                not isinstance(m, dict)
+                or not isinstance(m.get("id"), str)
+                or "embed" in m["id"].lower()
+            ):
+                continue
+            self._learn(m)
+            entry = {"id": m["id"], "loaded": False}
+            if self._names.get(m["id"]):
+                entry["name"] = self._names[m["id"]]
+            models.append(entry)
+        return models
+
+    def thinking_switch(self, model: str) -> dict[str, str]:
+        """What switches this model's thinking off ({} when the server can't be told). A
+        Magnitude model not seen in a list yet (a pick restored at start, then a New chat
+        saved before any message) is looked up once, quietly."""
+        if (
+            model
+            and model not in self._think_off
+            and model not in self._looked_up
+            and self.server == MAGNITUDE
+        ):
+            self._looked_up.add(model)
+            with contextlib.suppress(httpx.HTTPError, ValueError, KeyError):
+                self._openai_models(self.base_url, reach=False)
+        return dict(self._think_off.get(model, {}))
+
+    def wants_thinking(self, chat: bool = True) -> bool:
+        """Think for this request? Side jobs (memory summaries) never; then the owner's
+        choice; "auto" thinks for every message except simple ones."""
+        if not chat or self.think == "off":
+            return False
+        return self.think == "on" or self.effort_level != "simple"
+
+    def set_thinking(self, mode: str) -> None:
+        self.think = mode if mode in THINK_MODES else "auto"
+
+    def apply_thinking(self, body: dict[str, Any], want: bool) -> dict[str, Any]:
+        """Switch thinking off in a request when it isn't wanted and the model can be told."""
+        if not want:
+            body.update(self.thinking_switch(str(body.get("model") or "")))
+        return body
+
     # ---------- model discovery ----------
+    def all_models(self) -> list[dict[str, Any]]:
+        """Every model the orb can pick, on every server that answers (for the settings list).
+        Only the server in use may be started for this; the others are just asked."""
+        found: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for name, url in self.servers.items():
+            try:
+                if url == self.base_url:
+                    models = self.list_models()
+                else:
+                    models = self._openai_models(url, reach=False)
+            except httpx.HTTPError, ValueError, KeyError, RuntimeError:
+                errors.append(name)
+                continue
+            found += [{**m, "server": name} for m in models]
+        if not found and errors:
+            raise RuntimeError(
+                f"{' and '.join(errors)} did not answer. {how_to_start(self.server)}"
+            )
+        return found
+
     def list_models(self) -> list[dict[str, Any]]:
-        """Models LM Studio offers; loaded ones first when the native API says so."""
+        """Models the server in use offers; LM Studio's loaded ones first when its native API
+        says so. Magnitude doesn't say which is loaded: the owner picks in the orb settings."""
+        if self.server == MAGNITUDE:
+            return self._openai_models(self.base_url, reach=True)
         root = self.base_url.removesuffix("/v1")
         try:
             response = self._reach(
@@ -646,23 +840,18 @@ class OrbBrain:
                 return sorted(models, key=lambda m: not m["loaded"])
         except httpx.HTTPError, ValueError, KeyError:
             pass
-        response = self._reach(
-            lambda: self._http.get(f"{self.base_url}/models", timeout=5.0)
-        )
-        response.raise_for_status()
-        return [
-            {"id": m["id"], "loaded": False}
-            for m in response.json().get("data", [])
-            if isinstance(m, dict)
-            and isinstance(m.get("id"), str)
-            and "embed" not in m["id"].lower()
-        ]
+        return self._openai_models(self.base_url, reach=True)
 
     def current_model(self) -> str:
         if not self.model:
             models = self.list_models()
             if not models:
-                raise RuntimeError("LM Studio has no chat model. Load one first.")
+                raise RuntimeError(f"{self.server} has no chat model. Load one first.")
+            if self.server == MAGNITUDE and not any(m["loaded"] for m in models):
+                # Nothing picked yet, and Magnitude doesn't say which model is loaded: take
+                # the biggest (the one Magnitude was set up for), not the first LM Studio
+                # file it found. The owner can change it in the orb settings.
+                models = sorted(models, key=lambda m: -model_size(m))
             self.model = models[0]["id"]
         return self.model
 
@@ -677,13 +866,15 @@ class OrbBrain:
                 model = self.current_model()
             except httpx.HTTPError as exc:
                 raise RuntimeError(
-                    f"Could not reach LM Studio at {self.base_url}: {exc}. "
-                    "Open LM Studio and start its local server."
+                    f"Could not reach {self.server} at {self.base_url}: {exc}. "
+                    f"{how_to_start(self.server)}"
                 ) from exc
             self._note_log({"who": "you", "text": text})
             if not self.resumed:
                 self.resumed = True
                 self._resume(text)
+            if self._vision_of.get(model) is False:
+                self.vision = False  # Magnitude says this model takes no pictures
             if images and self.vision is not False:
                 drop_old_images(self.history)
                 self.history.append(
@@ -725,7 +916,11 @@ class OrbBrain:
                 # e.g. LM Studio loaded the model with its 4096 default: nothing would fit.
                 self.history.pop()
                 raise RuntimeError(
-                    f"LM Studio loaded {model} with only {loaded} tokens of "
+                    f"Magnitude holds only {loaded} tokens for {model}: too little for "
+                    "JARVIS's tools. In Magnitude, set its context to 64K (the model's page, "
+                    "Context), then ask again."
+                    if self.server == MAGNITUDE
+                    else f"LM Studio loaded {model} with only {loaded} tokens of "
                     "memory, too little for JARVIS's tools. In LM Studio, load it with Context "
                     "Length 50000 (My Models, the gear), then ask again."
                 )
@@ -734,6 +929,7 @@ class OrbBrain:
             stuck = False
             level = effort_for(text)
             self.effort = EFFORT[level]
+            self.effort_level = level
             self._wants_check = bool(CHECKED.search(text))
             if self._wants_check:  # waits for the self-check's score before answering
                 self.effort = {
@@ -965,6 +1161,15 @@ class OrbBrain:
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
+        # "Answer now" nudges and side jobs need an answer, not more thinking: Qwen 3.5 ignores
+        # their /no_think, so Magnitude is told in the request itself.
+        nudged = bool(messages) and messages[-1].get("content") in (
+            STOP_LOOPING,
+            TIME_UP,
+            DECIDE_NOW,
+            OUT_OF_STEPS,
+        )
+        self.apply_thinking(body, self.wants_thinking(chat) and not nudged)
         try:
             message, finish = self._post(body)
         except ContextFull:
@@ -979,6 +1184,8 @@ class OrbBrain:
             ]
             message, finish = self._post(body)
         if finish == "length" and not message.get("tool_calls"):
+            # Every retry below asks for the answer itself: no thinking (when it can be told).
+            self.apply_thinking(body, False)
             if clean_reply(message.get("content") or ""):
                 if body["max_tokens"] < final_room:
                     # The answer itself was cut off: give it the answer's room.
@@ -1011,8 +1218,8 @@ class OrbBrain:
             )
         except httpx.HTTPError as exc:
             raise RuntimeError(
-                f"Could not reach LM Studio at {self.base_url}: {exc}. "
-                "Open LM Studio and start its local server."
+                f"Could not reach {self.server} at {self.base_url}: {exc}. "
+                f"{how_to_start(self.server)}"
             ) from exc
         if (
             response.status_code == 400
@@ -1025,10 +1232,16 @@ class OrbBrain:
             drop_old_images(body["messages"])
             return self._post(body)
         if response.status_code == 400 and _too_long(response.text):
-            raise ContextFull(plain_lmstudio_error(400, response.text))
+            # Magnitude names the size it really holds (it can be less than it listed when
+            # memory is short): budget with that from now on.
+            size = context_from_error(response.text)
+            model = str(body.get("model") or "")
+            if size and size >= 2048 and model:
+                self._context_of[model] = min(size, self.context_tokens)
+            raise ContextFull(plain_lmstudio_error(400, response.text, self.server))
         if response.status_code >= 400:
             raise RuntimeError(
-                plain_lmstudio_error(response.status_code, response.text)
+                plain_lmstudio_error(response.status_code, response.text, self.server)
             )
         choices = response.json().get("choices") or [{}]
         message = choices[0].get("message") or {}

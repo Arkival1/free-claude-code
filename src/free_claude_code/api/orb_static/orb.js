@@ -556,8 +556,13 @@
     await refreshVoice(false); await refreshEars(false); fillVoices(); $("rate").value = store.get("rate", 1.0); refreshStatus(); loadResearchSettings();
     try {
       const m = await api("/orb/api/models"), sel = $("model");
-      sel.innerHTML = '<option value="">(loaded model)</option>';
-      for (const x of m.models) { const o = document.createElement("option"); o.value = x.id; o.textContent = x.id + (x.loaded ? "  (loaded)" : ""); o.selected = x.id === m.current; sel.appendChild(o); }
+      sel.innerHTML = '<option value="">(loaded model in LM Studio)</option>';
+      for (const x of m.models) {
+        const o = document.createElement("option"); o.value = x.id; o.dataset.server = x.server || "";
+        o.textContent = (x.name || x.id) + (x.server ? "  (" + x.server + ")" : "") + (x.loaded ? "  loaded" : "");
+        o.selected = x.id === m.current && (!x.server || x.server === m.server); sel.appendChild(o);
+      }
+      if (m.think) $("think").value = m.think;
     } catch (err) { $("info").textContent = err.message; }
   };
   const lookSel = $("look");
@@ -572,7 +577,13 @@
   $("effect").onchange = (e) => api("/orb/api/voice/settings", { effect: e.target.checked }).catch(() => {});
   $("rate").oninput = (e) => store.set("rate", Number(e.target.value));
   $("rate").onchange = (e) => api("/orb/api/voice/settings", { speed: Number(e.target.value) }).catch(() => {});
-  $("model").onchange = (e) => api("/orb/api/model", { model: e.target.value || null }).catch((err) => { $("info").textContent = err.message; });
+  $("model").onchange = (e) => {
+    const o = e.target.selectedOptions[0];
+    api("/orb/api/model", { model: e.target.value || null, server: (o && o.dataset.server) || null })
+      .then((r) => { $("info").textContent = "JARVIS now uses " + (r.model || "the model loaded in LM Studio") + " (" + r.server + ")."; })
+      .catch((err) => { $("info").textContent = err.message; });
+  };
+  $("think").onchange = (e) => api("/orb/api/model", { think: e.target.value }).catch((err) => { $("info").textContent = err.message; });
   $("testVoice").onclick = () => speak("Good evening, sir. All systems are online.");
   async function newChat() {
     if (busy) { caption.textContent = "Wait for this answer (or press Stop), then start a new chat."; return; }

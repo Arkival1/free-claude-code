@@ -51,6 +51,12 @@
     <label class="check"><input id="effect" type="checkbox" checked> AI-in-the-room effect (original Jarvis sound)</label>
     <label>Speed <input id="rate" type="range" min="0.7" max="1.4" step="0.05"></label>
     <label>Model <select id="model"><option value="">(loaded model)</option></select></label>
+    <label>Thinking <select id="think">
+      <option value="auto">Auto: thinks for bigger jobs only</option>
+      <option value="off">Off: fastest answers</option>
+      <option value="on">On: always thinks first</option>
+    </select></label>
+    <div id="modelInfo" class="hint">Magnitude's models are listed too when Magnitude is open. Thinking works for Magnitude's models; for LM Studio use its own Think switch.</div>
     <label class="check"><input id="localOnly" type="checkbox" checked> Local only: every AI model runs on this PC
       <small>Voice, ears and model run here either way. Turn off to let online AI helpers give advice.</small></label>
     <div id="earsInfo" class="hint"></div>

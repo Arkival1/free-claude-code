@@ -218,6 +218,18 @@ def parse(raw: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _set_thinking(brain: Any, body: dict[str, Any], want: bool | None = None) -> None:
+    """Magnitude's thinking switch (OrbBrain.apply_thinking): off when not wanted. A brain
+    without it (an older one, a test stand-in) is left as it is."""
+    apply = getattr(brain, "apply_thinking", None)
+    if not callable(apply):
+        return
+    if want is None:
+        wants = getattr(brain, "wants_thinking", None)
+        want = bool(wants()) if callable(wants) else True
+    apply(body, want)
+
+
 class Autopilot:
     def __init__(
         self,
@@ -899,6 +911,7 @@ class Autopilot:
         }
         if tools:
             body["tools"], body["tool_choice"] = tools, "auto"
+        _set_thinking(brain, body)
         response = self._http.post(f"{brain.base_url}/chat/completions", json=body)
         if (
             response.status_code == 400
@@ -925,7 +938,8 @@ class Autopilot:
                 )
         if response.status_code >= 400:
             raise RuntimeError(
-                f"LM Studio answered {response.status_code}: {response.text[:200]}"
+                f"{getattr(brain, 'server', 'LM Studio')} answered "
+                f"{response.status_code}: {response.text[:200]}"
             )
         choices = response.json().get("choices") or [{}]
         message = choices[0].get("message") or {}
@@ -936,6 +950,7 @@ class Autopilot:
             # Think used all the room and nothing was decided: ask for the decision now
             # (the chat does the same), instead of three "keep going" nudges and giving up.
             body["messages"] = [*messages, {"role": "user", "content": DECIDE_NOW}]
+            _set_thinking(brain, body, False)  # the decision itself, not more thinking
             again = self._http.post(f"{brain.base_url}/chat/completions", json=body)
             if again.status_code < 400:
                 retry = (again.json().get("choices") or [{}])[0].get("message") or {}

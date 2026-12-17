@@ -164,6 +164,101 @@ def test_the_doctor_tells_how_the_model_calls_tools(
     assert doc.checks[-1].status == status
 
 
+def _fake_magnitude(
+    models: list[dict[str, Any]], message: dict[str, Any] | None = None
+) -> Any:
+    sent: list[dict[str, Any]] = []
+
+    def get(url: str, **kw: Any) -> httpx.Response:
+        request = httpx.Request("GET", url)
+        if url.endswith("/health"):
+            return httpx.Response(
+                200, json={"state": {"_tag": "Ready"}}, request=request
+            )
+        return httpx.Response(200, json={"data": models}, request=request)
+
+    def post(url: str, **kw: Any) -> httpx.Response:
+        sent.append({"url": url, **kw.get("json", {})})
+        body = {"choices": [{"message": message or {"content": "hi"}}]}
+        return httpx.Response(200, json=body, request=httpx.Request("POST", url))
+
+    return get, post, sent
+
+
+def _mag_model(context: int = 65536, params: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "id": "local:qwen4-35b-a3b-ud-iq4_xs:0129a39bb3b6",
+        "name": "Qwen4 35B A3B",
+        "context_length": context,
+        "architecture": {"input_modalities": ["text", "image"]},
+        "supported_parameters": params
+        if params is not None
+        else ["tools", "tool_choice", "reasoning_effort"],
+    }
+
+
+def test_the_doctor_checks_magnitude_and_the_orbs_pick(monkeypatch: Any) -> None:
+    from free_claude_code.application.orb.servers import BrainChoice, save_choice
+
+    save_choice(
+        BrainChoice(
+            "Magnitude",
+            "local:qwen4-35b-a3b-ud-iq4_xs:0129a39bb3b6",
+            base_url="http://127.0.0.1:10100/inference/v1",
+        )
+    )
+    tool_call = {
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "1",
+                "type": "function",
+                "function": {"name": "jarvis_status", "arguments": "{}"},
+            }
+        ],
+    }
+    get, post, sent = _fake_magnitude([_mag_model()], tool_call)
+    monkeypatch.setattr(doctor.httpx, "get", get)
+    monkeypatch.setattr(doctor.httpx, "post", post)
+    doc = doctor.Doctor()
+    doctor.magnitude(doc, "http://127.0.0.1:10100", chat=True)
+    by_name = {c.name: c for c in doc.checks}
+    assert [
+        by_name[n].status
+        for n in ("reachable", "orb-pick", "context", "abilities", "chat")
+    ] == ["ok"] * 5
+    assert "pictures yes" in by_name["abilities"].detail
+    assert sent[0]["url"] == "http://127.0.0.1:10100/inference/v1/chat/completions"
+    assert sent[0]["reasoning_effort"] == "none"  # the check answers without thinking
+
+
+def test_the_doctor_says_when_the_orbs_magnitude_model_is_gone(
+    monkeypatch: Any,
+) -> None:
+    from free_claude_code.application.orb.servers import BrainChoice, save_choice
+
+    save_choice(BrainChoice("Magnitude", "local:deleted-model:abcdef123456"))
+    get, _post, _sent = _fake_magnitude([_mag_model(context=16384, params=[])])
+    monkeypatch.setattr(doctor.httpx, "get", get)
+    doc = doctor.Doctor()
+    doctor.magnitude(doc, "http://127.0.0.1:10100/inference/v1", chat=False)
+    by_name = {c.name: c for c in doc.checks}
+    assert by_name["orb-pick"].status == "fail"
+    assert by_name["context"].status == "warn" and "64k" in by_name["context"].fix
+    assert by_name["abilities"].status == "fail"  # no tools: JARVIS can't work with it
+
+
+def test_the_doctor_says_open_magnitude_when_it_is_closed(monkeypatch: Any) -> None:
+    def refused(url: str, **kw: Any) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(doctor.httpx, "get", refused)
+    doc = doctor.Doctor()
+    doctor.magnitude(doc, "http://127.0.0.1:10100", chat=True)
+    assert [(c.name, c.status) for c in doc.checks] == [("reachable", "fail")]
+    assert "Open Magnitude" in doc.checks[0].fix
+
+
 def _ask(model: Any, body: dict[str, Any]) -> dict[str, Any]:
     request = httpx.Request(
         "POST", "http://lmstudio.sim/v1/chat/completions", json=body
@@ -239,3 +334,12 @@ def test_every_built_in_scenario_is_valid() -> None:
     for s in scenarios:
         assert set(s) <= allowed, s.get("name")
         assert s["owner"] and set(s.get("expect", {})) <= expectations, s.get("name")
+
+
+def test_the_report_shows_every_area_it_checked() -> None:
+    doc = doctor.Doctor()
+    doc.add("magnitude", "reachable", "ok", "answering")
+    doc.add("newthing", "x", "warn", "something new", "do this")
+    text = doctor.report(doc)
+    assert "== MAGNITUDE ==" in text and "== NEWTHING ==" in text
+    assert "fix: do this" in text

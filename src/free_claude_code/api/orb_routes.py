@@ -4,6 +4,7 @@ import asyncio
 import hmac
 import secrets
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -78,6 +79,10 @@ class OrbSayPayload(BaseModel):
 
 class OrbModelPayload(BaseModel):
     model: str | None = Field(default=None, max_length=300)
+    # "LM Studio" or "Magnitude" (None: the server in use)
+    server: Literal["LM Studio", "Magnitude"] | None = None
+    # How much JARVIS thinks (Magnitude's models): auto, off or on (None: unchanged)
+    think: Literal["auto", "off", "on"] | None = None
 
 
 class OrbAdvisorPayload(BaseModel):
@@ -250,12 +255,19 @@ async def orb_models(request: Request) -> dict[str, object]:
     require_loopback_admin(request)
     studio = orb_studio(request)
     try:
-        models = await asyncio.to_thread(lambda: studio.brain().list_models())
+        models = await asyncio.to_thread(lambda: studio.brain().all_models())
     except Exception as exc:
         raise HTTPException(
-            status_code=503, detail=f"LM Studio is not reachable: {exc}"
+            status_code=503,
+            detail=f"{studio.brain().server} is not reachable: {exc}",
         ) from exc
-    return {"models": models, "current": studio.brain().model}
+    brain = studio.brain()
+    return {
+        "models": models,
+        "current": brain.model,
+        "server": brain.server,
+        "think": brain.think,
+    }
 
 
 @router.post("/orb/api/model")
@@ -264,8 +276,11 @@ async def orb_set_model(
 ) -> dict[str, object]:
     require_loopback_admin(request)
     studio = orb_studio(request)
-    await asyncio.to_thread(studio.set_model, payload.model)
-    return {"model": payload.model}
+    await asyncio.to_thread(
+        studio.set_model, payload.model, payload.server, payload.think
+    )
+    brain = studio.brain()
+    return {"model": brain.model, "server": brain.server, "think": brain.think}
 
 
 @router.post("/orb/api/chat")

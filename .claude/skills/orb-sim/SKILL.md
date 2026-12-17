@@ -21,6 +21,7 @@ uv run python scripts/diag/orb_sim.py --all --jarvis-python "$JPY/bin/python"
 uv run python scripts/diag/orb_sim.py search_loop long_memory --jarvis-python "$JPY/bin/python"
 uv run python scripts/diag/orb_sim.py my_case.json --jarvis-python "$JPY/bin/python"
 uv run python scripts/diag/orb_sim.py status --lmstudio http://127.0.0.1:1234  # real model (owner's PC)
+uv run python scripts/diag/orb_sim.py status --lmstudio http://127.0.0.1:10100/inference  # real Magnitude
 ```
 A JARVIS Python is made as in the `orb-doctor` skill. Exit code 1 when any expectation fails.
 

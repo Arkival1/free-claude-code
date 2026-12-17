@@ -1,10 +1,11 @@
-"""Orb doctor: check FCC, JARVIS and LM Studio, and say what is wrong in plain words.
+"""Orb doctor: check FCC, JARVIS, LM Studio and Magnitude, and say what is wrong in plain words.
 
 Run from the FCC folder:
 
     uv run python scripts/diag/orb_doctor.py                  # FCC + the newest JARVIS zip in downloads/
     uv run python scripts/diag/orb_doctor.py --jarvis PATH    # a JARVIS folder instead
     uv run python scripts/diag/orb_doctor.py --lmstudio http://127.0.0.1:1234 --chat
+    uv run python scripts/diag/orb_doctor.py --magnitude http://127.0.0.1:10100 --chat
     uv run python scripts/diag/orb_doctor.py --json           # machine-readable, for Claude
 
 Every check reports ok / warn / fail / skip with the evidence and, when something is wrong,
@@ -512,7 +513,15 @@ def lmstudio(doc: Doctor, base: str, chat: bool) -> None:
         lm_chat(doc, base, str(loaded[0].get("id")))
 
 
-def lm_chat(doc: Doctor, base: str, model: str) -> None:
+def lm_chat(
+    doc: Doctor,
+    base: str,
+    model: str,
+    *,
+    area: str = "lmstudio",
+    url: str = "",
+    extra: dict[str, Any] | None = None,
+) -> None:
     """One tiny request with one tool: how fast, and does the model call tools properly?"""
     tool = {
         "type": "function",
@@ -533,38 +542,162 @@ def lm_chat(doc: Doctor, base: str, model: str) -> None:
             },
             {"role": "user", "content": "Call jarvis_status now."},
         ],
+        **(extra or {}),
     }
     started = time.perf_counter()
     try:
-        response = httpx.post(f"{base}/v1/chat/completions", json=body, timeout=180.0)
+        response = httpx.post(
+            url or f"{base}/v1/chat/completions", json=body, timeout=600.0
+        )
         response.raise_for_status()
         message = response.json()["choices"][0]["message"]
     except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
-        doc.add("lmstudio", "chat", "fail", f"a test request failed: {exc}")
+        doc.add(area, "chat", "fail", f"a test request failed: {exc}")
         return
     took = time.perf_counter() - started
     from free_claude_code.application.orb.brain import text_tool_calls, thinking_of
 
     text = f"{message.get('content') or ''}\n{thinking_of(message)}"
     if message.get("tool_calls"):
-        doc.add(
-            "lmstudio", "chat", "ok", f"{model} called the tool properly in {took:.1f}s"
-        )
+        doc.add(area, "chat", "ok", f"{model} called the tool properly in {took:.1f}s")
     elif text_tool_calls(text, {"jarvis_status"}):
         doc.add(
-            "lmstudio",
+            area,
             "chat",
             "warn",
             f"{model} wrote the tool call as text ({took:.1f}s)",
-            "FCC runs these anyway; LM Studio's tool-use template for this model may be off.",
+            "FCC runs these anyway; the server's tool-use template for this model may be off.",
         )
     else:
         doc.add(
-            "lmstudio",
+            area,
             "chat",
             "warn",
             f"{model} answered without calling the tool ({took:.1f}s)",
             "Small models sometimes skip tools: keep Think off for quick checks.",
+        )
+
+
+# ---------------------------------------------------------------- Magnitude
+
+
+def magnitude(doc: Doctor, base: str, chat: bool) -> None:
+    """Magnitude (docs.magnitude.dev): running, its models, and the orb's pick on it."""
+    from free_claude_code.application.orb.servers import (
+        MAGNITUDE,
+        load_choice,
+        model_size,
+    )
+
+    root = base.rstrip("/")
+    root = root[: root.index("/inference")] if "/inference" in root else root
+    try:
+        health = httpx.get(f"{root}/health", timeout=4.0)
+        state = (health.json().get("state") or {}).get("_tag", "?")
+        response = httpx.get(f"{root}/inference/v1/models", timeout=6.0)
+        response.raise_for_status()
+        models = [
+            m
+            for m in response.json().get("data", [])
+            if isinstance(m, dict) and isinstance(m.get("id"), str)
+        ]
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        doc.add(
+            "magnitude",
+            "reachable",
+            "fail",
+            f"Magnitude is not answering at {root}: {exc}",
+            "Open Magnitude (the Orb also opens it by itself when its model is picked).",
+        )
+        return
+    doc.add(
+        "magnitude",
+        "reachable",
+        "ok" if state == "Ready" else "warn",
+        f"answering at {root} ({state}, {len(models)} models)",
+        "" if state == "Ready" else "Magnitude is still starting: wait a moment.",
+    )
+    if not models:
+        doc.add(
+            "magnitude",
+            "models",
+            "fail",
+            "Magnitude has no models",
+            "Settings > Storage > Model locations: add the folder with your GGUF files.",
+        )
+        return
+    choice = load_choice()
+    picked = (
+        choice.model or choice.in_use if choice and choice.server == MAGNITUDE else ""
+    )
+    ids = [m["id"] for m in models]
+    if choice and choice.server == MAGNITUDE:
+        if picked and picked not in ids:
+            doc.add(
+                "magnitude",
+                "orb-pick",
+                "fail",
+                f"the Orb uses {picked}, which Magnitude no longer has",
+                "Orb settings (the gear) > Model: pick the model again.",
+            )
+        else:
+            doc.add(
+                "magnitude",
+                "orb-pick",
+                "ok",
+                f"the Orb uses {picked or 'the biggest model'} on Magnitude "
+                f"(thinking: {choice.think})",
+            )
+    else:
+        doc.add(
+            "magnitude",
+            "orb-pick",
+            "skip",
+            "the Orb is not set to Magnitude",
+            "Orb settings (the gear) > Model: pick a model marked (Magnitude).",
+        )
+    target = picked if picked in ids else max(models, key=model_size)["id"]
+    for m in models:
+        if m["id"] != target:
+            continue
+        name = m.get("name") or m["id"]
+        size = m.get("context_length")
+        if isinstance(size, int) and size < 32_000:
+            doc.add(
+                "magnitude",
+                "context",
+                "warn",
+                f"{name}: {size:,} tokens of context",
+                f'For JARVIS run: magnitude models context "{m["id"]}" 64k',
+            )
+        elif isinstance(size, int):
+            doc.add(
+                "magnitude",
+                "context",
+                "ok",
+                f"{name}: {size:,} tokens of context (the Orb uses up to 50,000)",
+            )
+        params = m.get("supported_parameters") or []
+        inputs = (m.get("architecture") or {}).get("input_modalities") or []
+        doc.add(
+            "magnitude",
+            "abilities",
+            "ok" if "tools" in params else "fail",
+            f"{name}: tools {'yes' if 'tools' in params else 'NO'}, "
+            f"pictures {'yes' if 'image' in inputs else 'no'}, "
+            f"thinking switch {'yes' if 'reasoning_effort' in params else 'no'}",
+            ""
+            if "tools" in params
+            else "JARVIS needs a model that can call tools: pick another one.",
+        )
+    if chat:
+        lm_chat(
+            doc,
+            root,
+            target,
+            area="magnitude",
+            url=f"{root}/inference/v1/chat/completions",
+            extra={"reasoning_effort": "none"},
         )
 
 
@@ -593,7 +726,9 @@ ICON = {"ok": "OK  ", "warn": "WARN", "fail": "FAIL", "skip": "SKIP"}
 
 def report(doc: Doctor) -> str:
     lines = []
-    for area in ("fcc", "jarvis", "link", "lmstudio"):
+    known = ("fcc", "jarvis", "link", "lmstudio", "magnitude")
+    others = [a for a in dict.fromkeys(c.area for c in doc.checks) if a not in known]
+    for area in (*known, *others):  # every area is shown, also one added later
         rows = [c for c in doc.checks if c.area == area]
         if not rows:
             continue
@@ -630,7 +765,14 @@ def main(argv: list[str] | None = None) -> int:
         help="LM Studio URL to check, e.g. http://127.0.0.1:1234",
     )
     parser.add_argument(
-        "--chat", action="store_true", help="also send LM Studio one tiny tool request"
+        "--magnitude",
+        default="",
+        help="Magnitude URL to check, e.g. http://127.0.0.1:10100",
+    )
+    parser.add_argument(
+        "--chat",
+        action="store_true",
+        help="also send LM Studio / Magnitude one tiny tool request",
     )
     parser.add_argument("--library-port", type=int, default=8790)
     parser.add_argument(
@@ -667,6 +809,10 @@ def main(argv: list[str] | None = None) -> int:
         doc.guard("lmstudio", "check", lambda: lmstudio(doc, args.lmstudio, args.chat))
     else:
         doc.add("lmstudio", "reachable", "skip", "not checked (pass --lmstudio URL)")
+    if args.magnitude:
+        doc.guard(
+            "magnitude", "check", lambda: magnitude(doc, args.magnitude, args.chat)
+        )
 
     if args.json:
         print(json.dumps([asdict(c) for c in doc.checks], indent=1))

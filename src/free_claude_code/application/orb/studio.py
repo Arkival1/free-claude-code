@@ -12,6 +12,15 @@ from .activity import ActivityBoard
 from .advisor import Advisor, Sender, ToolCatalog
 from .brain import OrbBrain, OrbReply
 from .ears import LocalEars
+from .servers import (
+    LM_STUDIO,
+    MAGNITUDE,
+    MAGNITUDE_URL,
+    BrainChoice,
+    load_choice,
+    save_choice,
+    server_name,
+)
 from .toolbox import McpToolbox
 from .voice import JarvisVoice
 
@@ -83,6 +92,10 @@ class OrbStudio:
         self.advisor_model: str | None = None  # None = advisor off (the default)
         self._brain: OrbBrain | None = None
         self._toolbox: Any = None
+        self._saved: BrainChoice | None = None  # the model choice last kept on disk
+        self._remember_lock = (
+            threading.Lock()
+        )  # two answers ending together save in turn
         self._lock = threading.Lock()
         self.inbox = SpeechInbox()
         self.activity = ActivityBoard()
@@ -106,6 +119,9 @@ class OrbStudio:
                     toolbox=self._toolbox,
                     skills=bundled_skills(),
                 )
+                if isinstance(self._brain, OrbBrain):
+                    self._brain.servers = self.server_urls()
+                    self._restore_choice(self._brain)
                 self._wire_advisor()
                 self._brain.on_tool = lambda name: self.activity.note(
                     f"Used {name}", "orb"
@@ -128,6 +144,7 @@ class OrbStudio:
         try:
             reply = self.brain().ask(text, images=images or [])
             self.last_error = ""
+            self.remember()  # JARVIS's own model jobs follow the model this answer used
             return reply
         except Exception as exc:
             self.last_error = str(exc)
@@ -204,8 +221,77 @@ class OrbStudio:
                 self.advise if (self.advisor_model or self.has_helpers()) else None
             )
 
-    def set_model(self, model: str | None) -> None:
-        self.brain().model = model or None
+    # ---------- which model server and model JARVIS's brain uses ----------
+    def server_urls(self) -> dict[str, str]:
+        """LM Studio (FCC's LM Studio address) and Magnitude. When that address is already
+        Magnitude's (the owner pointed it there), Magnitude is the only one."""
+        configured = self._base_url_provider().rstrip("/")
+        if server_name(configured) == MAGNITUDE:
+            return {MAGNITUDE: configured}
+        return {LM_STUDIO: configured, MAGNITUDE: MAGNITUDE_URL}
+
+    def _restore_choice(self, brain: OrbBrain) -> None:
+        """The owner's last pick, so a restart keeps the same model (and server)."""
+        choice = load_choice()
+        if choice is None:
+            return
+        brain.set_thinking(choice.think)
+        if choice.server in brain.servers and (
+            choice.model or choice.server != brain.server
+        ):
+            brain.use(choice.server, choice.model or None)
+        self._saved = choice
+
+    def set_model(
+        self,
+        model: str | None,
+        server: str | None = None,
+        think: str | None = None,
+    ) -> None:
+        """The owner picked in the orb settings: a model (on a server), "(loaded model)"
+        (model None: LM Studio's loaded one), or only how much to think."""
+        brain = self.brain()
+        if think is not None:
+            brain.set_thinking(think)
+        if model:
+            brain.use(server if server in brain.servers else brain.server, model)
+            self.remember(pick=model)
+        elif think is None or server is not None:
+            brain.use(LM_STUDIO if LM_STUDIO in brain.servers else brain.server, None)
+            self.remember(pick="")
+        else:
+            self.remember()
+
+    def remember(self, pick: str | None = None) -> None:
+        """Keep the pick (and the model in use) in ~/.fcc/orb_brain.json: for the next start,
+        and for JARVIS, whose own model jobs then use the same model on the same server."""
+        brain = self._brain
+        if not isinstance(brain, OrbBrain):
+            return
+        with self._remember_lock:
+            self._remember(brain, pick)
+
+    def _remember(self, brain: OrbBrain, pick: str | None) -> None:
+        old = self._saved
+        in_use = brain.model or ""
+        if pick is None:
+            pick = old.model if old else ""
+        choice = BrainChoice(
+            server=brain.server,
+            model=pick,
+            think=brain.think,
+            base_url=brain.base_url,
+            think_off=brain.thinking_switch(in_use) if in_use else {},
+            in_use=in_use,
+        )
+        if old is not None and old.as_json() == choice.as_json():
+            return
+        try:
+            save_choice(choice)
+        except OSError as exc:
+            self.activity.note(f"Could not save the model choice: {exc}", "orb")
+            return
+        self._saved = choice
 
     # ---------- Add from link (GitHub, Hugging Face, npm, PyPI) ----------
     @property
@@ -373,7 +459,9 @@ class OrbStudio:
             "state": self.state,
             "started": brain is not None,
             "model": brain.model if brain else None,
-            "base_url": self._base_url_provider(),
+            "base_url": brain.base_url if brain else self._base_url_provider(),
+            "server": brain.server if brain else server_name(self._base_url_provider()),
+            "think": brain.think if brain else "auto",
             "servers": list(getattr(toolbox, "server_names", []) or []),
             "tool_problems": list(getattr(toolbox, "problems", []) or [])[-5:],
             "progress": dict(brain.progress) if brain else {},

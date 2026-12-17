@@ -1,6 +1,6 @@
 ---
 name: orb-doctor
-description: Use when the owner's JARVIS Orb (FCC), the JARVIS MCP server, or LM Studio misbehaves - errors, wrong version after an update, tools missing or never called, loops, memory not saved to Obsidian, the Library or JARVIS's browser not working, confusing LM Studio logs - or before shipping an Orb or JARVIS update.
+description: Use when the owner's JARVIS Orb (FCC), the JARVIS MCP server, LM Studio or Magnitude misbehaves - errors, wrong version after an update, tools missing or never called, loops, memory not saved to Obsidian, the Library or JARVIS's browser not working, confusing LM Studio logs - or before shipping an Orb or JARVIS update.
 ---
 
 # Orb doctor: diagnose FCC + JARVIS + LM Studio
@@ -19,6 +19,7 @@ are a mismatch *between* parts. Run the doctor first; read code second.
 | A JARVIS folder instead of the zip | `--jarvis PATH` |
 | Static checks only (no JARVIS packages needed) | `--skip-live` |
 | LM Studio on the owner's PC (memory loaded, tool calling) | `--lmstudio http://127.0.0.1:1234 --chat` |
+| Magnitude on the owner's PC (the Orb's pick, context, tools/pictures/thinking switch, a tool call) | `--magnitude http://127.0.0.1:10100 --chat` |
 | Reproduce a chat step by step | the `orb-sim` skill |
 
 `<py>` is a Python that can import JARVIS. In a fresh cloud session make one in your scratchpad
@@ -43,6 +44,13 @@ commit it as the baseline, edit there, and ship with the `jarvis-release` skill.
 - **lmstudio/context**: the LOADED context. Under 8K fails (tools cannot fit); under 32K warns.
 - **lmstudio/chat**: whether the model calls tools natively, writes them as text (FCC still runs
   those), or skips them.
+- **magnitude/***: Magnitude (docs.magnitude.dev) serves at `http://127.0.0.1:10100/inference/v1`.
+  `orb-pick` compares the Orb's saved pick (`~/.fcc/orb_brain.json`: server, model, think, in_use; JARVIS
+  3.11.1+ reads it too) with Magnitude's list; `context` warns under 32K (`magnitude models context ID 64k`);
+  `abilities` fails a model without tools. Magnitude keeps ONE model loaded: asking for another unloads it.
+  Its model list says context_length, input_modalities and whether `reasoning_effort` works; it does not
+  say which model is loaded. Qwen 3.5 ignores `/no_think`: the Orb sends `reasoning_effort: "none"` for
+  nudges, memory summaries and simple messages (the Thinking choice in the Orb's settings).
 
 ## Known failure signatures (symptom -> cause -> where)
 | Owner sees | Cause | Where to look / fix |
