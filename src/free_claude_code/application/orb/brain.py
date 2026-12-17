@@ -21,7 +21,14 @@ from typing import Any, Protocol
 import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
-from .owner_words import approves_risky, grant_key, has_link
+from .owner_words import (
+    approves_risky,
+    grant_key,
+    has_link,
+    links_in,
+    same_page,
+    wants_own_browser,
+)
 from .servers import (
     LM_STUDIO,
     MAGNITUDE,
@@ -66,6 +73,8 @@ SHOWN_TOOLS = (
     "database_read",
 )  # their pictures are the owner's: shown in the chat
 MAX_SHOWN_PICTURES = 4
+# JARVIS 3.12: the owner's own browser is offered only when his words ask for it (his own window first).
+OWNER_BROWSER_TOOL = "browser_open_yours"
 # JARVIS 3.12: the Orb's own tools, never offered to the model, refused if it calls them.
 GRANT_TOOL = "orb_owner_grants"
 LIVE_TOOL = "desktop_screen_live"
@@ -92,8 +101,24 @@ LINK_TOOLS = (
 )
 
 
+# The owner's link opens on his screen (his rule, 2026-12-17): on that turn the background page readers
+# are not offered, and reading his own link with them is turned round to browser_open.
+BACKGROUND_READERS = (
+    "web_open",
+    "website_read",
+    "web_click",
+    "web_read",
+    "web_back",
+    "web_save",
+)
+
+
 def hidden_tool(name: str) -> bool:
     return name.split("__")[-1] in HIDDEN_TOOLS
+
+
+def background_reader(name: str) -> bool:
+    return name.split("__")[-1] in BACKGROUND_READERS
 
 
 def lms_command() -> str | None:
@@ -223,6 +248,17 @@ SAVE_AT = (
 REPEATS_ALLOWED = 1
 LOOK_REPEATS_ALLOWED = 6  # e.g. job_status while a self-check runs
 LOOK_WORDS = ("screenshot", "status", "wait", "read_page", "screen_info", "list")
+# ...and tools with one of these whole words in their name (not weather_lookup): looking again, or
+# scrolling further (each scroll moves the page on; the owner: "he didn't scroll").
+MOVE_ON_WORDS = frozenset({"look", "scroll"})
+
+
+def may_repeat(name: str) -> bool:
+    """A call that may run several times in a row (up to LOOK_REPEATS_ALLOWED)."""
+    words = set(name.split("__")[-1].split("_"))
+    return any(w in name for w in LOOK_WORDS) or bool(MOVE_ON_WORDS & words)
+
+
 STOP_LOOPING = (
     "(You are going round in circles. Stop using tools and stop thinking it over: answer the "
     "owner now, in at most 4 sentences, with what you have. /no_think)"
@@ -657,6 +693,9 @@ class OrbBrain:
         self.hint = ""  # this turn's best tools (from JARVIS's tool_finder)
         self.tool_index = ""  # every tool name, so the model knows all it has
         self._offered: list[dict[str, Any]] = []
+        self._owner_links: list[
+            str
+        ] = []  # this turn's links from the owner, opened on his screen
         self._wants_check = False
         self.resumed = False
         # Set by the studio when the owner turns the read-only API advisor on.
@@ -1004,16 +1043,25 @@ class OrbBrain:
         self._learn_context_size(model)
         reply = OrbReply(text="", compacted=False, model=model)
         self._pictures = reply.pictures
-        fits = self._fitting_tools(text)
+        # The owner sent a link: his own window's tools come with it, and (JARVIS 3.12) it opens there.
+        on_screen = has_link(text) and bool(self.toolbox.has("browser_open"))
+        self._owner_links = links_in(text) if on_screen else []
+        skip = [
+            *(BACKGROUND_READERS if on_screen else ()),
+            *(() if wants_own_browser(text) else (OWNER_BROWSER_TOOL,)),
+        ]
+        fits = self._fitting_tools(text, skip=skip)
         if has_link(text):
-            fits = [
-                *fits,
-                *LINK_TOOLS,
-            ]  # the owner sent a link: his own window's tools come with it
+            fits = [*fits, *LINK_TOOLS]
+        tools = [
+            t
+            for t in self._visible_tools()
+            if str(t.get("name", "")).split("__")[-1] not in skip
+        ]
         offered = [
             openai_tool(t)
             for t in select_tools(
-                self._visible_tools(),
+                tools,
                 text,
                 always=(*ALWAYS_TOOL_PATTERNS, *fits),
                 limit=self.tool_limit,
@@ -1097,7 +1145,7 @@ class OrbBrain:
                 last_key = key
                 allowed = (
                     LOOK_REPEATS_ALLOWED
-                    if any(w in key.split("|")[0] for w in LOOK_WORDS)
+                    if may_repeat(key.split("|")[0])
                     else REPEATS_ALLOWED
                 )
                 name = str((call.get("function") or {}).get("name") or "")
@@ -1193,9 +1241,10 @@ class OrbBrain:
         self.log.append(line)
         del self.log[:-LOG_KEEP]
 
-    def _fitting_tools(self, text: str) -> list[str]:
+    def _fitting_tools(self, text: str, skip: Sequence[str] = ()) -> list[str]:
         """Ask JARVIS's tool_finder which tools fit this message, so a small model uses them
-        instead of answering from memory. Empty when JARVIS has no tool_finder."""
+        instead of answering from memory. Empty when JARVIS has no tool_finder. Tools in skip
+        are left out (the owner's link opens on his screen, not in the background)."""
         self.hint = ""
         finder = self.toolbox.has("tool_finder")
         if not finder:
@@ -1209,7 +1258,9 @@ class OrbBrain:
         picks = [
             f
             for f in (found.get("found") or [])
-            if isinstance(f, dict) and f.get("tool")
+            if isinstance(f, dict)
+            and f.get("tool")
+            and str(f["tool"]).split("__")[-1] not in skip
         ][:3]
         if not picks:
             return []
@@ -1382,6 +1433,11 @@ class OrbBrain:
                     "NOT RUN: that is the Orb's own tool. What the owner allows comes only from "
                     "the owner."
                 )
+            elif background_reader(name) and (link := self._owner_link(arguments)):
+                result = (
+                    "NOT RUN: the owner sent this link to open on his screen (his rule). Use "
+                    f'browser_open("{link}"), then browser_scroll or browser_read.'
+                )
             elif name == ADVISOR_TOOL_NAME:
                 result = self._ask_advisor(arguments)
             elif name == LOAD_TOOLS_NAME:
@@ -1400,6 +1456,13 @@ class OrbBrain:
             "tool_call_id": str(call.get("id") or name),
             "content": result,
         }
+
+    def _owner_link(self, arguments: Mapping[str, Any]) -> str:
+        """The owner's link this call would read in the background, or "" (another page)."""
+        address = str(arguments.get("address_or_search") or arguments.get("url") or "")
+        return next(
+            (link for link in self._owner_links if same_page(address, [link])), ""
+        )
 
     def _known_tools(self) -> set[str]:
         names = {str(t.get("name", "")) for t in self.toolbox.tools()}

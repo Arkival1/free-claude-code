@@ -17,12 +17,15 @@ import pytest
 
 from free_claude_code.application.orb import OrbBrain, OrbStudio
 from free_claude_code.application.orb.autopilot import allowed_alone
-from free_claude_code.application.orb.brain import OLD_SCREEN
+from free_claude_code.application.orb.brain import OLD_SCREEN, may_repeat
 from free_claude_code.application.orb.owner_words import (
     ASK_WORDS,
     approves_risky,
     grant_key,
     has_link,
+    links_in,
+    same_page,
+    wants_own_browser,
 )
 from free_claude_code.application.orb.servers import load_choice
 
@@ -215,6 +218,158 @@ def test_a_link_from_the_owner_offers_the_browser_tools() -> None:
     } <= offered
 
 
+def test_the_owners_link_opens_on_his_screen_not_in_the_background() -> None:
+    """The real chat on Magnitude: "Open <link> and scroll down" went to web_open (background). The
+    owner: "When I give it links it can open them"."""
+    model = Model()
+    jarvis = FakeJarvis([*JARVIS_312, "website_read", "web_click", "web_search"])
+    make(model, jarvis).ask("Open https://peps.python.org/pep-0008/ and scroll down")
+    offered = {t["function"]["name"] for t in model.requests[0]["tools"]}
+    assert "browser_open" in offered
+    assert not offered & {"web_open", "website_read", "web_click"}
+
+
+def test_reading_the_owners_link_in_the_background_is_turned_round() -> None:
+    model = Model(
+        [
+            call("web_open", {"address_or_search": "https://peps.python.org/pep-0008"}),
+            call("website_read", {"url": "peps.python.org/pep-0008/"}),
+            {"content": "Opened."},
+        ]
+    )
+    jarvis = FakeJarvis([*JARVIS_312, "website_read"])
+    brain = make(model, jarvis)
+    brain.ask("Open https://peps.python.org/pep-0008/ and scroll down")
+    assert not [n for n, _ in jarvis.calls if n in ("web_open", "website_read")]
+    answers = [m["content"] for m in brain.history if m.get("role") == "tool"]
+    assert len(answers) == 2
+    assert all("NOT RUN" in a and "browser_open" in a for a in answers)
+
+
+def test_other_pages_and_other_turns_still_read_in_the_background() -> None:
+    model = Model(
+        [
+            call("website_read", {"url": "https://docs.python.org/3/"}),
+            {"content": "Read it."},
+            call("web_open", {"address_or_search": "python style guide"}),
+            {"content": "Found it."},
+        ]
+    )
+    jarvis = FakeJarvis([*JARVIS_312, "website_read"])
+    brain = make(model, jarvis)
+    brain.ask("Open https://peps.python.org/pep-0008/ and compare it with the docs")
+    brain.ask("now open the python style guide on the web, in the background")
+    assert [n for n, _ in jarvis.calls if n in ("web_open", "website_read")] == [
+        "website_read",
+        "web_open",
+    ]
+    offered = {t["function"]["name"] for t in model.requests[-1]["tools"]}
+    assert (
+        "web_open" in offered
+    )  # no link in that message: the background tools are back
+
+
+def test_the_refusal_names_the_link_that_was_tried() -> None:
+    model = Model(
+        [
+            call("website_read", {"url": "https://www.godotengine.org/download#linux"}),
+            {"content": "Opening it."},
+        ]
+    )
+    brain = make(model, FakeJarvis([*JARVIS_312, "website_read"]))
+    brain.ask(
+        "compare https://peps.python.org/pep-0008/ with https://godotengine.org/download/"
+    )
+    answer = next(m["content"] for m in brain.history if m.get("role") == "tool")
+    assert 'browser_open("https://godotengine.org/download/")' in answer
+
+
+@pytest.mark.parametrize(
+    "text,links",
+    [
+        (
+            "Open https://peps.python.org/pep-0008/.",
+            ["https://peps.python.org/pep-0008/"],
+        ),
+        ("see (https://a.io/x) and www.b.org!", ["https://a.io/x", "www.b.org"]),
+        ("no link here, just words.", []),
+        ('"https://c.dev/q?a=1"', ["https://c.dev/q?a=1"]),
+    ],
+)
+def test_links_in_the_owners_message(text: str, links: list[str]) -> None:
+    assert links_in(text) == links
+
+
+@pytest.mark.parametrize(
+    "address,same",
+    [
+        ("https://peps.python.org/pep-0008/", True),
+        ("http://peps.python.org/pep-0008", True),
+        ("peps.python.org/pep-0008/#indentation", True),
+        ("https://www.peps.python.org/pep-0008", True),
+        ("HTTPS://PEPS.PYTHON.ORG/PEP-0008/", True),
+        ("https://peps.python.org/pep-0009/", False),
+        ("https://peps.python.org/", False),
+        ("python style guide", False),
+        ("", False),
+    ],
+)
+def test_the_same_page_whatever_way_it_is_written(address: str, same: bool) -> None:
+    assert same_page(address, ["https://peps.python.org/pep-0008/"]) is same
+
+
+def test_a_plain_link_opens_in_his_own_window_not_the_owners_browser() -> None:
+    """The real chat on Magnitude: "Open <link> and scroll down" went to browser_open_yours. The
+    design: his own window first; the owner's browser only when the owner asks for it."""
+    model = Model()
+    make(model, FakeJarvis()).ask(
+        "Open https://peps.python.org/pep-0008/ and scroll down"
+    )
+    offered = {t["function"]["name"] for t in model.requests[0]["tools"]}
+    assert "browser_open" in offered and "browser_open_yours" not in offered
+
+
+def test_the_owners_browser_is_offered_when_he_asks_for_it() -> None:
+    model = Model()
+    make(model, FakeJarvis()).ask("open https://mail.example.com in my browser")
+    offered = {t["function"]["name"] for t in model.requests[0]["tools"]}
+    assert "browser_open_yours" in offered
+
+
+@pytest.mark.parametrize(
+    "text,wanted",
+    [
+        ("open it in my browser", True),
+        ("When I give it links it can open them on my browser", True),
+        ("use my Chrome for this", True),
+        ("open my edge and go to youtube", True),
+        ("it needs me logged in", True),
+        ("the site where I'm signed in", True),
+        ("check my account page on https://x.io", True),
+        ("Open https://peps.python.org/pep-0008/ and scroll down", False),
+        ("go on the web and find godot tilemaps", False),
+        ("what's my name", False),
+        ("browser games for kids", False),
+    ],
+)
+def test_wants_own_browser(text: str, wanted: bool) -> None:
+    assert wants_own_browser(text) is wanted
+
+
+def test_an_older_jarvis_keeps_reading_links_in_the_background() -> None:
+    model = Model(
+        [
+            call(
+                "web_open", {"address_or_search": "https://peps.python.org/pep-0008/"}
+            ),
+            {"content": "Read it."},
+        ]
+    )
+    jarvis = FakeJarvis(["web_open", "memory_offload"])  # no browser_open: JARVIS 3.11
+    make(model, jarvis).ask("Open https://peps.python.org/pep-0008/")
+    assert [n for n, _ in jarvis.calls] == ["web_open"]
+
+
 def test_an_older_jarvis_without_the_new_tools_still_chats() -> None:
     model = Model([{"content": "Hello, sir."}])
     jarvis = FakeJarvis(["web_open", "memory_offload"])
@@ -258,6 +413,49 @@ def test_web_switches_are_kept_after_a_restart() -> None:
     assert again.web_settings() == {"live_view": False, "owner_browser": True}
     assert again.brain().live_view is False
     assert again.status()["live_view"] is False
+
+
+def test_scrolling_down_again_and_again_is_not_a_loop() -> None:
+    """The owner: "the last time I used him he didn't scroll". Each scroll moves the page on."""
+    model = Model(
+        [
+            call("browser_scroll", {"direction": "down", "pages": 1}),
+            call("browser_scroll", {"direction": "down", "pages": 1}),
+            call("browser_scroll", {"direction": "down", "pages": 1}),
+            {"content": "Found it: 79 characters."},
+        ]
+    )
+    jarvis = FakeJarvis()
+    make(model, jarvis).ask("scroll down until you find the line length")
+    assert [n for n, _ in jarvis.calls].count("browser_scroll") == 3
+
+
+@pytest.mark.parametrize(
+    "name,repeats",
+    [
+        ("browser_scroll", True),
+        ("jarvis__desktop_scroll_image", True),
+        ("browser_look", True),
+        ("site_look", True),
+        ("desktop_screenshot", True),
+        ("job_status", True),
+        ("weather_lookup", False),  # "look" only as a whole word
+        ("browser_click", False),
+        ("web_open", False),
+    ],
+)
+def test_which_calls_may_repeat(name: str, repeats: bool) -> None:
+    assert may_repeat(name) is repeats
+
+
+def test_the_same_click_again_and_again_is_still_stopped() -> None:
+    model = Model(
+        [call("browser_click", {"number": 4}) for _ in range(4)]
+        + [{"content": "It did not work."}]
+    )
+    jarvis = FakeJarvis()
+    make(model, jarvis).ask("press it")
+    assert [n for n, _ in jarvis.calls].count("browser_click") == 1
 
 
 # ---------------------------------------------------------------- Live view

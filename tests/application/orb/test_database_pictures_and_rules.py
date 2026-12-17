@@ -132,12 +132,31 @@ def test_the_database_is_offered_every_time():
 
 @pytest.mark.parametrize(
     "name",
-    ["browser_search", "browser_open", "jarvis_browser_open", "browser_dom_open"],
+    ["browser_search", "jarvis_browser_open", "browser_dom_open"],
 )
-def test_no_orb_guide_sends_jarvis_to_a_website(name: str):
+def test_no_orb_guide_sends_jarvis_to_an_old_website_tool(name: str):
     for path in SKILLS.glob("*.md"):
         assert name not in path.read_text(encoding="utf-8"), path.name
     assert name not in RULES
+
+
+def test_the_orb_guides_open_the_owners_links_on_his_screen():
+    """The owner, 2026-12-17: "When I give it links it can open them", "he can open and interact with
+    websites that I send or if I tell him to go on the web", "give him the ability to scroll"."""
+    text = bundled_skills()
+    for needed in (
+        "browser_open",
+        "browser_scroll",
+        "to_text",
+        "browser_click",
+        "browser_open_yours",
+        "never buy or pay",
+        "ask first",
+        "Never type a password",
+    ):
+        assert needed in text, needed
+    assert "Never open websites on the owner's screen" not in text
+    assert "browser_open" not in RULES  # studying alone stays in the background
 
 
 def test_the_orb_guides_name_the_new_tools():

@@ -50,6 +50,35 @@ def has_link(text: str) -> bool:
     return bool(_LINK.search(str(text or "")))
 
 
+# The owner's own browser (his logins and tabs) only when his words ask for it; otherwise JARVIS's window.
+_OWN_BROWSER = re.compile(
+    r"\b(my|own)\s+(web\s+)?(browser|chrome|edge|firefox|opera|brave|tabs?|account)\b"
+    r"|\b(logged|signed)\s+in\b",
+    re.I,
+)
+
+
+def wants_own_browser(text: str) -> bool:
+    return bool(_OWN_BROWSER.search(str(text or "")))
+
+
+def links_in(text: str) -> list[str]:
+    """The links in the owner's message (a full stop or bracket after one is not part of it)."""
+    return [m.rstrip(".,;:!?)]}'\"") for m in _LINK.findall(str(text or ""))]
+
+
+def _page(address: str) -> str:
+    text = str(address or "").strip().casefold()
+    text = re.sub(r"^[a-z][a-z0-9+.-]*://", "", text).removeprefix("www.")
+    return text.split("#", 1)[0].rstrip("/")
+
+
+def same_page(address: str, links: list[str]) -> bool:
+    """address is one of links: http/https, www., a trailing slash or a #part make no difference."""
+    page = _page(address)
+    return bool(page) and any(page == _page(link) for link in links)
+
+
 def approves_risky(owner_text: str, last_reply: str) -> bool:
     """A plain yes (no "no", "don't", "wait"...) to JARVIS's last answer, which asked about pressing
     something that sends, posts, deletes, subscribes or signs in."""
