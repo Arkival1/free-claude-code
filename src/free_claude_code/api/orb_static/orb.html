@@ -30,7 +30,7 @@
     <div id="actBody" aria-live="polite"></div>
   </section>
   <section id="chat" aria-label="Conversation">
-    <div class="chathead"><b>Chat</b><span id="chatModel" class="hint"></span>
+    <div class="chathead"><b>Chat</b><span id="liveDot" hidden title="Live view is on: JARVIS sees your screen while you talk. Turn it off in Settings.">Live</span><span id="chatModel" class="hint"></span>
       <button id="chatNew" type="button" title="Save this chat to Obsidian memory and start fresh">New chat</button>
       <button id="chatHide" type="button" title="Hide the chat">Hide</button></div>
     <div id="log" aria-live="polite"></div>
@@ -60,6 +60,10 @@
     <label class="check"><input id="localOnly" type="checkbox" checked> Local only: every AI model runs on this PC
       <small>Voice, ears and model run here either way. Turn off to let online AI helpers give advice.</small></label>
     <div id="earsInfo" class="hint"></div>
+    <label class="check"><input id="liveView" type="checkbox" checked> Live view: JARVIS sees your screen while you talk
+      <small>A fresh picture goes with each message and step, only when the screen changed. It stays on this PC, goes only to the local model and is never saved.</small></label>
+    <label class="check"><input id="ownerBrowser" type="checkbox" checked> JARVIS may use my browser
+      <small>He opens your links in your own browser and works the page with you. He never buys or pays, never types passwords or card numbers, and asks before he sends, posts, deletes or signs in.</small></label>
     <label class="check"><input id="wakeWord" type="checkbox"> Only answer speech that starts with "Jarvis"
       <small>Stops the orb acting on people talking in the room.</small></label>
     <label class="check"><input id="advisorOn" type="checkbox"> Advisor: let a second model give JARVIS advice

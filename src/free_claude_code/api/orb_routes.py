@@ -9,7 +9,7 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from free_claude_code.application.orb import OrbStudio
 from free_claude_code.application.orb.advisor import fcc_messages_sender
@@ -170,6 +170,18 @@ class OrbActivityPayload(BaseModel):
 
 class OrbPrivacyPayload(BaseModel):
     local_only: bool
+
+
+class OrbWebPayload(BaseModel):
+    live_view: bool | None = None
+    owner_browser: bool | None = None
+
+
+class OrbLiveViewPayload(BaseModel):
+    """The gold orb's Live view switch: only that one (never the owner's browser)."""
+
+    model_config = ConfigDict(extra="forbid")
+    live_view: bool
 
 
 class OrbSpeakPayload(BaseModel):
@@ -551,6 +563,34 @@ def orb_privacy(payload: OrbPrivacyPayload, request: Request) -> dict[str, objec
     studio = orb_studio(request)
     studio.set_local_only(payload.local_only)
     return {"local_only": studio.local_only, "advisor_model": studio.advisor_model}
+
+
+@router.get("/orb/api/web")
+def orb_web(request: Request) -> dict[str, object]:
+    """Live view and "JARVIS may use my browser" (both on unless the owner turns them off)."""
+    require_loopback_admin(request)
+    return dict(orb_studio(request).web_settings())
+
+
+@router.post("/orb/api/web")
+def orb_set_web(payload: OrbWebPayload, request: Request) -> dict[str, object]:
+    """The Orb's settings panel: only the owner's orb window changes his browser switch."""
+    require_owner(request)
+    return dict(
+        orb_studio(request).set_web(
+            live_view=payload.live_view, owner_browser=payload.owner_browser
+        )
+    )
+
+
+@router.post("/orb/api/live_view")
+def orb_set_live_view(
+    payload: OrbLiveViewPayload, request: Request
+) -> dict[str, object]:
+    """The gold orb's menu switch (it has no owner token). Live view pictures stay on this
+    PC and only go to the local model; web pages on other sites still cannot reach this."""
+    require_loopback_admin(request)
+    return dict(orb_studio(request).set_web(live_view=payload.live_view))
 
 
 def _ears(request: Request) -> LocalEars:

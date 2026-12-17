@@ -539,6 +539,7 @@
     try {
       const s = await api("/orb/api/status");
       $("dot").className = s.last_error ? "bad" : "ok";
+      paintWeb(s);   // the gold orb's Live view switch shows here too
       if (!lastSay) lastSay = s.last_say_id || 0;
       $("info").textContent = `FCC ${s.version} | model: ${s.model || "(loaded model)"} | tool servers: ${(s.servers || []).join(", ") || "none"}`
         + (s.tool_problems && s.tool_problems.length ? `\n${s.tool_problems.join("\n")}` : "")
@@ -619,6 +620,21 @@
   $("advisorOn").onchange = (e) => { store.set("advisorOn", e.target.checked); sendAdvisor(); };
   $("advisorModel").onchange = (e) => { store.set("advisorModel", e.target.value.trim()); sendAdvisor(); };
   sendPrivacy().then(sendAdvisor);
+
+  // ---------- web: Live view and "JARVIS may use my browser" (both on unless the owner turns them off) ----------
+  function paintWeb(w) {
+    if (!w || typeof w.live_view !== "boolean") return;   // an older FCC has no switches
+    $("liveView").checked = w.live_view;
+    $("ownerBrowser").checked = w.owner_browser !== false;
+    $("liveDot").hidden = !w.live_view;
+  }
+  async function sendWeb(change) {
+    try { paintWeb(await api("/orb/api/web", change)); }
+    catch (err) { $("info").textContent = err.message; api("/orb/api/web").then(paintWeb).catch(() => {}); }
+  }
+  $("liveView").onchange = (e) => sendWeb({ live_view: e.target.checked });
+  $("ownerBrowser").onchange = (e) => sendWeb({ owner_browser: e.target.checked });
+  api("/orb/api/web").then(paintWeb).catch(() => {});
   refreshEars(true);
 
   refreshVoice(true).then(() => {

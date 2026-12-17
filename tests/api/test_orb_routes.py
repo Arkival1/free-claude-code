@@ -629,3 +629,90 @@ def test_the_library_button_asks_jarvis_to_open_his_library():
     assert out["opened"] == "the JARVIS Library" and calls == ["library_open"]
     brain.toolbox = NoTools()
     assert local_client(app).post("/orb/api/library/open").status_code == 503
+
+
+# ---------------------------------------------------------------- web switches (6.14)
+
+
+def test_web_switches_route_reads_and_changes_them():
+    app, brain = app_with_fake_brain()
+    owner = local_client(app)
+    assert owner.get("/orb/api/web").json() == {
+        "live_view": True,
+        "owner_browser": True,
+    }  # the owner: "Turn everything on by default"
+    changed = owner.post(
+        "/orb/api/web", json={"live_view": False, "owner_browser": False}
+    )
+    assert changed.status_code == 200
+    assert changed.json() == {"live_view": False, "owner_browser": False}
+    assert brain.live_view is False and brain.owner_browser is False
+    status = owner.get("/orb/api/status").json()
+    assert status["live_view"] is False and status["owner_browser"] is False
+    again = owner.post("/orb/api/web", json={"owner_browser": True}).json()
+    assert again == {"live_view": False, "owner_browser": True}  # one at a time
+
+
+def test_web_switches_need_the_owner_token():
+    app, brain = app_with_fake_brain()
+    jarvis = local_client(app, owner=False)
+    assert jarvis.get("/orb/api/web").status_code == 200  # reading is fine
+    for body in (
+        {"owner_browser": True},
+        {"owner_browser": False},
+        {"live_view": False},
+    ):
+        assert jarvis.post("/orb/api/web", json=body).status_code == 403
+    wrong = jarvis.post(
+        "/orb/api/web", json={"owner_browser": True}, headers={"x-orb-owner": "guess"}
+    )
+    assert wrong.status_code == 403
+    page = local_client(app, origin="https://evil.example")
+    assert page.post("/orb/api/web", json={"owner_browser": True}).status_code == 403
+    assert brain.live_view is True and brain.owner_browser is True
+
+
+def test_the_gold_orb_can_switch_live_view_without_the_token():
+    app, brain = app_with_fake_brain()
+    gold = local_client(app, owner=False)  # the gold orb has no owner token
+    off = gold.post("/orb/api/live_view", json={"live_view": False})
+    assert off.status_code == 200
+    assert off.json() == {"live_view": False, "owner_browser": True}
+    assert brain.live_view is False
+    # ...but never the owner's browser, through this door or with a made-up field
+    assert (
+        gold.post(
+            "/orb/api/live_view", json={"live_view": True, "owner_browser": False}
+        ).status_code
+        == 422
+    )
+    assert gold.post("/orb/api/live_view", json={}).status_code == 422
+    assert brain.owner_browser is True and brain.live_view is False
+    page = local_client(app, origin="https://evil.example", owner=False)
+    assert page.post("/orb/api/live_view", json={"live_view": True}).status_code == 403
+    assert brain.live_view is False
+
+
+def test_web_switches_are_kept_for_the_next_start():
+    from free_claude_code.application.orb.servers import load_choice
+
+    app, _brain = app_with_fake_brain()
+    local_client(app).post("/orb/api/web", json={"owner_browser": False})
+    local_client(app, owner=False).post("/orb/api/live_view", json={"live_view": False})
+    saved = load_choice()
+    assert saved is not None
+    assert saved.live_view is False and saved.owner_browser is False
+
+
+def test_every_element_the_orb_script_uses_is_on_the_page():
+    import re
+
+    static = Path(__file__).resolve().parents[2] / "src/free_claude_code/api/orb_static"
+    script = (static / "orb.js").read_text(encoding="utf-8")
+    page = (static / "orb.html").read_text(encoding="utf-8")
+    used = set(re.findall(r'\$\("([A-Za-z0-9_-]+)"\)', script))
+    made = set(re.findall(r'id="([A-Za-z0-9_-]+)"', page)) | set(
+        re.findall(r'\.id = "([A-Za-z0-9_-]+)"', script)
+    )
+    assert {"liveView", "ownerBrowser", "liveDot"} <= used
+    assert used <= made, sorted(used - made)
