@@ -302,3 +302,28 @@ def test_saving_a_web_search_is_not_a_search() -> None:
         }
     }
     assert search_refusal(again, "search_the_web", searched, 3).startswith("NOT RUN")
+
+
+def test_after_older_talk_is_saved_the_memory_rides_again_at_once() -> None:
+    """The memory used to sit in every request's system message. Now it rides in a message, so when
+    older talk is saved to Obsidian and dropped, the memory (with the summary of what was dropped)
+    goes with the first message kept: the very next request has it, and it is not sent twice."""
+    model, clock = Model(), Clock()
+    brain = brain_with(model, Finder(TOOLS), clock)
+    brain.memory_note = "The owner likes tea."
+    for n in range(4):
+        brain.ask(f"tell me about godot scene {n}")
+    assert brain._compact_older_turns(force=True)
+    first = brain.history[0]
+    text = (
+        first["content"]
+        if isinstance(first["content"], str)
+        else first["content"][0]["text"]
+    )
+    assert first["role"] == "user"
+    assert (
+        "The owner likes tea." in text and "Memory from earlier conversations" in text
+    )
+    brain.ask("and the next one?")
+    assert "The owner likes tea." not in last_user_text(model.requests[-1])  # not twice
+    assert "The owner likes tea." in json.dumps(model.requests[-1]["messages"])

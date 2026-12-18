@@ -1867,7 +1867,33 @@ class OrbBrain:
         # each part gets a fair share of the note (2 characters for each gap between parts)
         share = MEMORY_NOTE_CHARS // len(parts) - 2
         self._remember("\n\n".join(part[:share] for part in parts))
+        self._carry_memory()
         return True
+
+    def _carry_memory(self) -> None:
+        """Older talk was just dropped (so the start of the chat changed anyway): the memory, with
+        the summary of what was dropped, rides in the first message kept, so the very next request
+        has it (it used to sit in every request's system message) and it is not sent twice."""
+        first = next((m for m in self.history if m.get("role") == "user"), None)
+        if first is None or not self.memory_note:
+            return
+        memory = (
+            f"{NOTE_START}## Memory from earlier conversations (from the Obsidian vault)\n"
+            f"{self.memory_note})\n\n"
+        )
+        content = first.get("content")
+        if isinstance(content, list):
+            part = next(
+                (p for p in content if isinstance(p, dict) and p.get("type") == "text"),
+                None,
+            )
+            if part is None:
+                content.insert(0, {"type": "text", "text": memory.rstrip()})
+            else:
+                part["text"] = memory + str(part.get("text", ""))
+        else:
+            first["content"] = memory + str(content or "")
+        self._memory_sent = self.memory_note
 
     def _squeeze_this_turn(self) -> bool:
         """A long job inside one turn: the older tool results are saved to Obsidian word for
