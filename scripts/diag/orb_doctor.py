@@ -535,8 +535,9 @@ def lm_chat(
     area: str = "lmstudio",
     url: str = "",
     extra: dict[str, Any] | None = None,
-) -> None:
-    """One tiny request with one tool: how fast, and does the model call tools properly?"""
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """One tiny request with one tool: how fast, and does the model call tools properly? Gives back
+    the request and the model's reply (the Magnitude reuse check sends the next one)."""
     tool = {
         "type": "function",
         "function": {
@@ -567,7 +568,7 @@ def lm_chat(
         message = response.json()["choices"][0]["message"]
     except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
         doc.add(area, "chat", "fail", f"a test request failed: {exc}")
-        return
+        return None
     took = time.perf_counter() - started
     from free_claude_code.application.orb.brain import text_tool_calls, thinking_of
 
@@ -590,6 +591,7 @@ def lm_chat(
             f"{model} answered without calling the tool ({took:.1f}s)",
             "Small models sometimes skip tools: keep Think off for quick checks.",
         )
+    return body, message
 
 
 # ---------------------------------------------------------------- Magnitude
@@ -704,14 +706,151 @@ def magnitude(doc: Doctor, base: str, chat: bool) -> None:
             if "tools" in params
             else "JARVIS needs a model that can call tools: pick another one.",
         )
+        magnitude_drafter(doc, target, str(name))
     if chat:
-        lm_chat(
+        url = f"{root}/inference/v1/chat/completions"
+        first = lm_chat(
             doc,
             root,
             target,
             area="magnitude",
-            url=f"{root}/inference/v1/chat/completions",
+            url=url,
             extra={"reasoning_effort": "none"},
+        )
+        if first is not None:
+            magnitude_reuse(doc, url, *first)
+
+
+def magnitude_details(model_id: str) -> dict[str, Any] | None:
+    """`magnitude models show <id> --json` from Magnitude's command, or None without it."""
+    from free_claude_code.application.orb.servers import magnitude_cli
+
+    command = magnitude_cli()
+    if not command:
+        return None
+    try:
+        out = subprocess.run(
+            [command, "models", "show", model_id, "--json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        data = json.loads(out.stdout) if out.returncode == 0 else None
+    except OSError, subprocess.SubprocessError, ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def magnitude_drafter(doc: Doctor, model_id: str, name: str) -> None:
+    """Magnitude's drafter (a small helper guesses the next words, the big model checks them): faster
+    replies on the same laptop. Off, held back for memory, or still being prepared: say so and how."""
+    turn_on = f'magnitude models drafter "{model_id}" auto'
+    data = magnitude_details(model_id)
+    if data is None:
+        doc.add(
+            "magnitude",
+            "drafter",
+            "skip",
+            "could not ask Magnitude about the drafter (its command was not found)",
+            f"To make sure it is on, in a command window: {turn_on}",
+        )
+        return
+    raw = data.get("model")
+    model: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    choice = model.get("drafterChoice") or {}
+    tag = str(choice.get("_tag") or "") if isinstance(choice, dict) else ""
+    offered = data.get("drafterCandidates") or []
+    if tag == "None":
+        doc.add(
+            "magnitude",
+            "drafter",
+            "warn",
+            f"{name}: the drafter is off",
+            f"Turn it on for faster replies, in a command window: {turn_on}",
+        )
+    elif model.get("drafterWithheld"):
+        doc.add(
+            "magnitude",
+            "drafter",
+            "warn",
+            f"{name}: Magnitude holds the drafter back (not enough free memory)",
+            "Close other big apps (LM Studio, games, many browser tabs), then ask again.",
+        )
+    elif model.get("drafterPending"):
+        doc.add(
+            "magnitude",
+            "drafter",
+            "warn",
+            f"{name}: the drafter is still being prepared",
+            "Wait a minute, then run the doctor again.",
+        )
+    elif tag == "Auto" and not offered:
+        doc.add(
+            "magnitude",
+            "drafter",
+            "ok",
+            f"{name}: no drafter is offered for this model (nothing to turn on)",
+        )
+    else:
+        doc.add("magnitude", "drafter", "ok", f"{name}: drafter on ({tag or 'set'})")
+
+
+def magnitude_reuse(
+    doc: Doctor, url: str, body: dict[str, Any], message: dict[str, Any]
+) -> None:
+    """The Orb's next request in a turn: the first one, the model's reply and the tool's answer. How much
+    did Magnitude reuse of what it had read (timings.cache_n) instead of reading it all again?"""
+    calls = message.get("tool_calls") or []
+    reply: dict[str, Any] = {
+        "role": "assistant",
+        "content": message.get("content") or "",
+    }
+    if calls:
+        reply["tool_calls"] = calls
+    answers = [
+        {
+            "role": "tool",
+            "tool_call_id": str(call.get("id") or "1"),
+            "content": '{"ok": true, "result": {"version": "3.12.1"}}',
+        }
+        for call in calls
+    ]
+    messages = [
+        *body["messages"],
+        reply,
+        *answers,
+        {"role": "user", "content": "Thanks."},
+    ]
+    try:
+        response = httpx.post(url, json={**body, "messages": messages}, timeout=600.0)
+        response.raise_for_status()
+        timings = response.json().get("timings") or {}
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        doc.add("magnitude", "reuse", "skip", f"the second test request failed: {exc}")
+        return
+    reused, read = timings.get("cache_n"), timings.get("prompt_n")
+    if not isinstance(reused, int) or not isinstance(read, int) or reused + read <= 0:
+        doc.add(
+            "magnitude",
+            "reuse",
+            "skip",
+            "Magnitude did not say how much it reused (no timings in its answer)",
+        )
+        return
+    share = reused / (reused + read)
+    detail = (
+        f"a second message reused {reused:,} of {reused + read:,} tokens ({share:.0%})"
+    )
+    if share >= 0.5:
+        doc.add("magnitude", "reuse", "ok", detail)
+    else:
+        doc.add(
+            "magnitude",
+            "reuse",
+            "warn",
+            f"{detail}: it read everything again",
+            "Update Magnitude (magnitude update) and FCC (6.15 keeps the start of every "
+            "message the same), then run the doctor again.",
         )
 
 

@@ -172,8 +172,16 @@ def test_the_doctor_tells_how_the_model_calls_tools(
     assert doc.checks[-1].status == status
 
 
+@pytest.fixture(autouse=True)
+def _no_real_magnitude_command(monkeypatch: Any) -> None:
+    """The drafter check asks Magnitude's command; no test runs the real one."""
+    monkeypatch.setattr(doctor, "magnitude_details", lambda model_id: None)
+
+
 def _fake_magnitude(
-    models: list[dict[str, Any]], message: dict[str, Any] | None = None
+    models: list[dict[str, Any]],
+    message: dict[str, Any] | None = None,
+    then: dict[str, Any] | None = None,
 ) -> Any:
     sent: list[dict[str, Any]] = []
 
@@ -188,6 +196,8 @@ def _fake_magnitude(
     def post(url: str, **kw: Any) -> httpx.Response:
         sent.append({"url": url, **kw.get("json", {})})
         body = {"choices": [{"message": message or {"content": "hi"}}]}
+        if then is not None and len(sent) > 1:
+            body = then  # the second request (the reuse check)
         return httpx.Response(200, json=body, request=httpx.Request("POST", url))
 
     return get, post, sent
@@ -351,3 +361,118 @@ def test_the_report_shows_every_area_it_checked() -> None:
     text = doctor.report(doc)
     assert "== MAGNITUDE ==" in text and "== NEWTHING ==" in text
     assert "fix: do this" in text
+
+
+MAG_ID = "local:qwen4-35b-a3b-ud-iq4_xs:0129a39bb3b6"
+CALL = {
+    "content": "",
+    "tool_calls": [
+        {
+            "id": "1",
+            "type": "function",
+            "function": {"name": "jarvis_status", "arguments": "{}"},
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "timings,status,words",
+    [
+        ({"cache_n": 140, "prompt_n": 30}, "ok", "reused 140 of 170 tokens (82%)"),
+        ({"cache_n": 0, "prompt_n": 170}, "warn", "read everything again"),
+        (None, "skip", "no timings"),
+    ],
+)
+def test_doctor_reports_reuse_from_timings(
+    monkeypatch: Any, timings: dict[str, int] | None, status: str, words: str
+) -> None:
+    """FCC 6.15: a second message must reuse what Magnitude already read (the owner's slow replies)."""
+    from free_claude_code.application.orb.servers import BrainChoice, save_choice
+
+    save_choice(
+        BrainChoice("Magnitude", MAG_ID, base_url="http://127.0.0.1:10100/inference/v1")
+    )
+    then: dict[str, Any] = {"choices": [{"message": {"content": "You're welcome."}}]}
+    if timings is not None:
+        then["timings"] = timings
+    get, post, sent = _fake_magnitude([_mag_model()], CALL, then=then)
+    monkeypatch.setattr(doctor.httpx, "get", get)
+    monkeypatch.setattr(doctor.httpx, "post", post)
+    doc = doctor.Doctor()
+    doctor.magnitude(doc, "http://127.0.0.1:10100", chat=True)
+    reuse = {c.name: c for c in doc.checks}["reuse"]
+    assert (reuse.area, reuse.status) == ("magnitude", status)
+    assert words in reuse.detail
+    first, second = sent[0]["messages"], sent[1]["messages"]
+    assert (
+        second[: len(first)] == first
+    )  # what the Orb sends within a turn: the same start
+    assert second[len(first)]["tool_calls"] == CALL["tool_calls"]
+    assert second[len(first) + 1]["role"] == "tool"
+    assert second[-1] == {"role": "user", "content": "Thanks."}
+
+
+@pytest.mark.parametrize(
+    "details,status,words,fix",
+    [
+        (
+            {
+                "model": {"drafterChoice": {"_tag": "None"}},
+                "drafterCandidates": [{"id": "d"}],
+            },
+            "warn",
+            "the drafter is off",
+            f'magnitude models drafter "{MAG_ID}" auto',
+        ),
+        (
+            {
+                "model": {"drafterChoice": {"_tag": "Auto"}},
+                "drafterCandidates": [{"id": "d"}],
+            },
+            "ok",
+            "drafter on (Auto)",
+            "",
+        ),
+        (
+            {"model": {"drafterChoice": {"_tag": "Auto"}}, "drafterCandidates": []},
+            "ok",
+            "no drafter is offered for this model",
+            "",
+        ),
+        (
+            {
+                "model": {"drafterChoice": {"_tag": "Auto"}, "drafterWithheld": True},
+                "drafterCandidates": [{"id": "d"}],
+            },
+            "warn",
+            "holds the drafter back",
+            "LM Studio",
+        ),
+        (
+            None,
+            "skip",
+            "could not ask Magnitude",
+            f'magnitude models drafter "{MAG_ID}" auto',
+        ),
+    ],
+)
+def test_doctor_reports_the_drafter_and_how_to_turn_it_on(
+    monkeypatch: Any, details: dict[str, Any] | None, status: str, words: str, fix: str
+) -> None:
+    """Magnitude's drafter (a small helper model guesses words the big one checks) makes replies faster."""
+    from free_claude_code.application.orb.servers import BrainChoice, save_choice
+
+    save_choice(BrainChoice("Magnitude", MAG_ID))
+    asked: list[str] = []
+    monkeypatch.setattr(
+        doctor, "magnitude_details", lambda model_id: asked.append(model_id) or details
+    )
+    get, _post, _sent = _fake_magnitude([_mag_model()])
+    monkeypatch.setattr(doctor.httpx, "get", get)
+    doc = doctor.Doctor()
+    doctor.magnitude(doc, "http://127.0.0.1:10100", chat=False)
+    drafter = {c.name: c for c in doc.checks}["drafter"]
+    assert asked == [MAG_ID]
+    assert (drafter.area, drafter.status) == ("magnitude", status)
+    assert words in drafter.detail and fix in drafter.fix

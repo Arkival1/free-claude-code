@@ -19,7 +19,7 @@ are a mismatch *between* parts. Run the doctor first; read code second.
 | A JARVIS folder instead of the zip | `--jarvis PATH` |
 | Static checks only (no JARVIS packages needed) | `--skip-live` |
 | LM Studio on the owner's PC (memory loaded, tool calling) | `--lmstudio http://127.0.0.1:1234 --chat` |
-| Magnitude on the owner's PC (the Orb's pick, context, tools/pictures/thinking switch, a tool call) | `--magnitude http://127.0.0.1:10100 --chat` |
+| Magnitude on the owner's PC (the Orb's pick, context, tools/pictures/thinking switch, drafter, a tool call, reuse of a second message) | `--magnitude http://127.0.0.1:10100 --chat` |
 | Reproduce a chat step by step | the `orb-sim` skill |
 
 `<py>` is a Python that can import JARVIS. In a fresh cloud session make one in your scratchpad
@@ -51,6 +51,15 @@ commit it as the baseline, edit there, and ship with the `jarvis-release` skill.
   Its model list says context_length, input_modalities and whether `reasoning_effort` works; it does not
   say which model is loaded. Qwen 3.5 ignores `/no_think`: the Orb sends `reasoning_effort: "none"` for
   nudges, memory summaries and simple messages (the Thinking choice in the Orb's settings).
+- **magnitude/reuse** (with `--chat`, FCC 6.15): a second request on top of the first (the model's reply and the
+  tool's answer, as the Orb sends within a turn) must reuse at least half of it (`timings.cache_n`). Qwen 3.5 is
+  a hybrid model: ANY change before the end (the tool list, the system message) makes it reread everything after
+  it, the whole chat included. So the Orb keeps the system message and the offered tools the same from message
+  to message; the time, hints, memory and auto-recall notes ride in a note at the start of the owner's message.
+  Low reuse in a real chat: compare two requests' `messages[0]` and `tools` (orb-sim) before blaming Magnitude.
+- **magnitude/drafter**: from `magnitude models show ID --json` (`model.drafterChoice._tag`, `drafterWithheld`,
+  `drafterPending`, `drafterCandidates`). Off: `magnitude models drafter "ID" auto`. Withheld: not enough free
+  memory (close LM Studio). Auto with no candidates: nothing to turn on for that model.
 
 ## Known failure signatures (symptom -> cause -> where)
 | Owner sees | Cause | Where to look / fix |

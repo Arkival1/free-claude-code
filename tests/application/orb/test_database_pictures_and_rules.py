@@ -159,6 +159,19 @@ def test_the_orb_guides_open_the_owners_links_on_his_screen():
     assert "browser_open" not in RULES  # studying alone stays in the background
 
 
+def test_the_orb_guides_name_web_search():
+    """The owner: "add a skill called web search it just gathers info for me or itself no test no quiz",
+    "make sure he can save notes when on websearch" (JARVIS 3.12.1)."""
+    guide = (SKILLS / "06_mouse_and_search.md").read_text(encoding="utf-8")
+    for needed in (
+        "search_the_web(question)",
+        "save_note=true",
+        "search_the_web_save()",
+        "never a test or quiz",
+    ):
+        assert needed in guide, needed
+
+
 def test_the_orb_guides_name_the_new_tools():
     text = bundled_skills()
     for needed in (
