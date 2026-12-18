@@ -10,6 +10,17 @@ then send me the downloads. Make sure jarvis can see my screen live when he uses
 details that I give him." Earlier: "make everything proper desktop apps", "send them to me: fcc and the custom
 file desktop app for jarvis", "everything ... can be run locally", "Mag on Mag".
 
+## Part 0 — Magnitude only, no LM Studio needed ("what about mag not lm")
+
+- Today the Orb finds JARVIS and other tool servers only through LM Studio's `mcp.json`
+  (`~/.lmstudio/mcp.json`), and "Add from link" writes there.
+- The Orb gets its own list, `~/.fcc/mcp.json`. On first start it is copied from LM Studio's file if there is
+  one, and it is used even when LM Studio is gone. "Add from link" writes to the Orb's list, and to LM Studio's
+  too while LM Studio is installed.
+- JARVIS's Set up and the JARVIS app add JARVIS to the Orb's list as well. A laptop with only Magnitude works.
+- Nothing else in the plan needs LM Studio. Speed is tuned on Magnitude; meaning-search runs inside JARVIS; the
+  desktop apps start FCC on the Magnitude pick.
+
 ## Part 1 — Faster replies (approved; see the speed design)
 
 Same opening every request, a tool kit that only grows, smaller Live view pictures. Measured before and after.
@@ -94,7 +105,7 @@ owner gives him. The design keeps the password away from the model, the chat and
 
 ## Delivery
 
-- **Drop 1, FCC 6.15.0:** Parts 1–3 (speed, auto-recall, live view). Comes first, because the owner feels it on
+- **Drop 1, FCC 6.15.0:** Parts 0–3 (Magnitude only, speed, auto-recall, live view). Comes first, because the owner feels it on
   every message.
 - **Drop 2, FCC 6.16.0 + JARVIS 3.13.0:** Parts 4–5 (logins, desktop apps) and Part 2.2 (meaning-based search).
 - Each drop: tests first, the full CI, JARVIS's whole suite, the doctor and the simulator, then the two download
