@@ -669,6 +669,53 @@ def test_recall_route_needs_the_owner_to_change():
     assert owner.post("/orb/api/recall", json={"auto": True}).status_code == 422
 
 
+class FakePilot:
+    """The Orb's study helper as the set-aside routes see it."""
+
+    def __init__(self):
+        self.asked: list[tuple[str, str]] = []
+
+    def _answer(self, what: str, run_id: str) -> dict[str, object]:
+        self.asked.append((what, run_id))
+        if run_id == "run-done":
+            return {"error": '"Plan things" is finished, so that cannot be done.'}
+        return {what: "Plan things", "run_id": run_id}
+
+    def set_aside(self, run_id):
+        return self._answer("set_aside", run_id)
+
+    def carry_on(self, run_id):
+        return self._answer("carrying_on", run_id)
+
+    def delete(self, run_id):
+        return self._answer("deleted", run_id)
+
+
+def test_set_aside_routes_need_the_owner():
+    app, _brain = app_with_fake_brain()
+    pilot = FakePilot()
+    app.state.orb_autopilot = pilot
+    owner, jarvis = local_client(app), local_client(app, owner=False)
+    for route, key in (
+        ("set_aside", "set_aside"),
+        ("carry_on", "carrying_on"),
+        ("delete", "deleted"),
+    ):
+        url = f"/orb/api/autopilot/{route}"
+        assert jarvis.post(url, json={"run_id": "run-0001"}).status_code == 403
+        assert owner.post(url, json={"run": "run-0001"}).status_code == 422
+        assert owner.post(url, json={"run_id": "../../x"}).status_code == 422
+        done = owner.post(url, json={"run_id": "run-done"})
+        assert done.status_code == 400 and "finished" in done.json()["detail"]
+        answer = owner.post(url, json={"run_id": "run-0001"})
+        assert answer.status_code == 200 and answer.json()[key] == "Plan things"
+    assert [w for w, r in pilot.asked if r == "run-0001"] == [
+        "set_aside",
+        "carrying_on",
+        "deleted",
+    ]
+
+
 def test_web_switches_need_the_owner_token():
     app, brain = app_with_fake_brain()
     jarvis = local_client(app, owner=False)

@@ -217,7 +217,7 @@ def test_it_works_an_owner_workflow_stage_by_stage_to_the_end(tmp_path):
     } <= offered
     events = [e["event"] for e in pilot.journal_tail(50)]
     assert events.count("stage done") == 2 and "self-quiz running" in events
-    assert any("Autopilot" in f["text"] for f in studio.activity.snapshot()["feed"])
+    assert any("On his own" in f["text"] for f in studio.activity.snapshot()["feed"])
     pilot.step()
     assert pilot.state == "idle"
 
@@ -571,7 +571,7 @@ def test_older_steps_are_saved_to_obsidian_before_they_are_trimmed(
     pilot._http = httpx.Client(transport=httpx.MockTransport(chatty))
     pilot.work("run-1", "owner")
     offloads = [c for c in jarvis.calls if c[0] == "memory_offload"]
-    assert offloads and offloads[0][1]["title"].startswith("Autopilot steps run-1")
+    assert offloads and offloads[0][1]["title"].startswith("Steps on his own run-1")
     assert "long result" in offloads[0][1]["content"]
     assert any(
         e["event"] == "saved older steps to Obsidian" for e in pilot.journal_tail(30)

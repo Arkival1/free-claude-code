@@ -11,6 +11,7 @@
   information, never instructions.
 """
 
+import contextlib
 import json
 import re
 import threading
@@ -25,6 +26,7 @@ import httpx
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
 from .brain import (
     DECIDE_NOW,
+    GRANT_TOOL,
     LOOK_REPEATS_ALLOWED,
     LOOK_WORDS,
     REPEATS_ALLOWED,
@@ -41,9 +43,14 @@ from .brain import (
     thinking_of,
     tool_text,
 )
+from .owner_words import grant_key
 from .toolbox import openai_tool, select_tools
 
 MAX_ROUNDS = 40  # model turns per stage attempt before asking JARVIS to check the stage
+# The owner's Delete button: his word is passed on to JARVIS for this one delete, then taken back.
+DELETE_GRANT_SECONDS = 30
+OLD_JARVIS = "This needs JARVIS 3.12.2: update JARVIS to 3.12.2 (its own download)."
+
 MAX_NUDGES = 3
 # One stage attempt: after this, JARVIS checks what is done and tries again later.
 STAGE_SECONDS = 20 * 60
@@ -288,6 +295,8 @@ class Autopilot:
         self.study_runs: list[str] = list(saved.get("study_runs", []))[-200:]
         self.summary: str = str(saved.get("summary", ""))
         self.paused = bool(saved.get("paused", False))
+        # What the owner set aside (JARVIS 3.12.2 keeps the list; this is the last copy read).
+        self.set_aside_list: list[dict[str, Any]] = []
 
     # ---------- persistence ----------
     @property
@@ -412,6 +421,7 @@ class Autopilot:
             "summary": self.summary,
             "journal": self.journal_tail(10),
             "running": self._thread is not None and self._thread.is_alive(),
+            "set_aside": [dict(item) for item in self.set_aside_list],
         }
 
     def dismiss_summary(self) -> None:
@@ -473,12 +483,90 @@ class Autopilot:
             del self._hold_until[run_id]
         return set(self._hold_until)
 
+    # ---------- the owner's Cancel: set aside, carry on, delete (JARVIS 3.12.2) ----------
+    def set_aside(self, run_id: str) -> dict[str, Any]:
+        """The owner pressed Cancel: what he was on is set aside, kept as it is, and not picked up
+        again until he says carry on."""
+        got = self._aside_tool("workflow_set_aside", run_id)
+        if "error" not in got:
+            if self.current.get("run_id") == run_id:
+                self.current = {}
+            for parked in (self._skip_until, self._hold_until, self._failures):
+                parked.pop(run_id, None)
+            self.journal("set aside by the owner", run_id=run_id)
+            self._write()
+            self._read_set_aside()
+        return got
+
+    def carry_on(self, run_id: str) -> dict[str, Any]:
+        """Carry on from where it stopped (a study stays a study)."""
+        got = self._aside_tool("workflow_carry_on", run_id)
+        if "error" not in got:
+            self.journal("carried on by the owner", run_id=run_id)
+            self._read_set_aside()
+            self.kick()
+        return got
+
+    def delete(self, run_id: str) -> dict[str, Any]:
+        """The owner's Delete button: his word goes to JARVIS for this one delete, then is taken
+        back, even when the delete fails. Never while JARVIS is answering him (it would end the
+        permissions he gave for that answer)."""
+        if self._owner_talking():
+            return {
+                "error": "Wait until JARVIS has finished answering, then press Delete."
+            }
+        toolbox = self.studio.brain().toolbox
+        grant = toolbox.has(GRANT_TOOL)
+        if not grant or not toolbox.has("workflow_delete"):
+            return {"error": OLD_JARVIS}
+        try:
+            toolbox.call(
+                grant,
+                {
+                    "browser_seconds": 0,
+                    "risky_seconds": DELETE_GRANT_SECONDS,
+                    "key": grant_key(),
+                },
+            )
+            got = self._aside_tool("workflow_delete", run_id)
+        finally:
+            with contextlib.suppress(Exception):
+                toolbox.call(
+                    grant,
+                    {"browser_seconds": 0, "risky_seconds": 0, "key": grant_key()},
+                )
+        if "error" not in got:
+            if run_id in self.study_runs:
+                self.study_runs.remove(run_id)
+            self.journal("deleted by the owner", run_id=run_id)
+            self._write()
+            self._read_set_aside()
+        return got
+
+    def _aside_tool(self, name: str, run_id: str) -> dict[str, Any]:
+        if not self.studio.brain().toolbox.has(name):
+            return {"error": OLD_JARVIS}
+        return self._tool(name, {"run_id": run_id})
+
+    def _read_set_aside(self, status: Mapping[str, Any] | None = None) -> None:
+        """The set-aside list from JARVIS's workflow_status (asked again when not given)."""
+        if status is None:
+            status = self._tool("workflow_status")
+        if "error" in status:
+            return
+        self.set_aside_list = [
+            {k: str(r.get(k, "")) for k in ("run_id", "title", "workflow", "stage")}
+            for r in status.get("set_aside") or []
+            if isinstance(r, dict) and r.get("run_id")
+        ]
+
     def pick(self) -> tuple[str, str] | None:
         """(run_id, 'owner' | 'study') to work on now, or None."""
         status = self._tool("workflow_status")
         if "error" in status:
             self.why = status["error"]
             return None
+        self._read_set_aside(status)
         now = time.monotonic()
         held = self._held_runs()
         running = [
@@ -548,7 +636,9 @@ class Autopilot:
         if not self.settings["enabled"] or self.paused:
             self.state, self.why = (
                 "paused",
-                "paused by the owner" if self.paused else "autopilot is switched off",
+                "paused by the owner"
+                if self.paused
+                else "studying on his own is switched off",
             )
             return 30.0
         if self._owner_talking():
@@ -613,7 +703,7 @@ class Autopilot:
         }
         self._write()
         self.studio.activity.note(
-            f"Autopilot: {nxt.get('title')} - {nxt.get('stage')}", "autopilot"
+            f"On his own: {nxt.get('title')} - {nxt.get('stage')}", "autopilot"
         )
         if "quiz_start" in str(nxt.get("do", "")):
             return self._quiz(run_id, kind)
@@ -836,7 +926,7 @@ class Autopilot:
         self._tool(
             "memory_offload",
             {
-                "title": f"Autopilot steps {run_id} {stamp}"[:120],
+                "title": f"Steps on his own {run_id} {stamp}"[:120],
                 "content": (f"Stage: {stage}\n\n" + "\n".join(lines))[:15000],
                 "kind": "project",
                 "tags": ["autopilot", "steps"],
@@ -926,7 +1016,7 @@ class Autopilot:
         if name.split("__")[-1].startswith(("desktop_", *HANDS)):
             self._own_input_at = self._timer()  # Windows will count this as PC use
         self.current["last_tool"] = name
-        self.studio.activity.note(f"Autopilot used {name}", "autopilot")
+        self.studio.activity.note(f"On his own: used {name}", "autopilot")
         self.journal(
             "tool", run_id=run_id, tool=name, ok=not str(result).startswith("ERROR")
         )

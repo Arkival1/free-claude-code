@@ -186,6 +186,13 @@ class OrbLiveViewPayload(BaseModel):
     live_view: bool
 
 
+class OrbRunPayload(BaseModel):
+    """One study or project JARVIS works on by himself (a JARVIS workflow run id)."""
+
+    model_config = ConfigDict(extra="forbid")
+    run_id: str = Field(pattern=r"^[\w-]{6,80}$")
+
+
 class OrbRecallPayload(BaseModel):
     """Use my notes automatically (auto-recall)."""
 
@@ -840,6 +847,37 @@ def orb_autopilot_pause(
     pilot = orb_autopilot(request)
     pilot.set_paused(payload.paused)
     return {"paused": pilot.paused}
+
+
+def _set_aside_answer(answer: dict[str, object]) -> dict[str, object]:
+    if "error" in answer:
+        raise HTTPException(status_code=400, detail=str(answer["error"]))
+    return answer
+
+
+@router.post("/orb/api/autopilot/set_aside")
+def orb_autopilot_set_aside(
+    payload: OrbRunPayload, request: Request
+) -> dict[str, object]:
+    """Cancel next to Resume: what he was on is set aside (kept, never picked up by itself)."""
+    require_owner(request)
+    return _set_aside_answer(orb_autopilot(request).set_aside(payload.run_id))
+
+
+@router.post("/orb/api/autopilot/carry_on")
+def orb_autopilot_carry_on(
+    payload: OrbRunPayload, request: Request
+) -> dict[str, object]:
+    """Carry on with a set-aside study or project from where it stopped."""
+    require_owner(request)
+    return _set_aside_answer(orb_autopilot(request).carry_on(payload.run_id))
+
+
+@router.post("/orb/api/autopilot/delete")
+def orb_autopilot_delete(payload: OrbRunPayload, request: Request) -> dict[str, object]:
+    """Delete a set-aside item (its own notes folder to the Recycle Bin): the owner's button."""
+    require_owner(request)
+    return _set_aside_answer(orb_autopilot(request).delete(payload.run_id))
 
 
 @router.post("/orb/api/autopilot/kick")
