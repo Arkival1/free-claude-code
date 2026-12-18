@@ -243,6 +243,7 @@ class OrbStudio:
             return
         brain.live_view, brain.owner_browser = choice.live_view, choice.owner_browser
         brain.free_other = choice.free_other
+        brain.auto_recall = choice.auto_recall
         brain.set_thinking(choice.think)
         if choice.server in brain.servers and (
             choice.model or choice.server != brain.server
@@ -304,6 +305,16 @@ class OrbStudio:
         self.remember()
         return self.web_settings()
 
+    # ---------- "Use my notes automatically" (auto-recall, on unless the owner turns it off) ----------
+    def recall_settings(self) -> dict[str, bool]:
+        return {"auto_recall": bool(getattr(self.brain(), "auto_recall", True))}
+
+    def set_recall(self, on: bool) -> dict[str, bool]:
+        """The owner's switch, kept in ~/.fcc/orb_brain.json for the next start."""
+        self.brain().auto_recall = bool(on)
+        self.remember()
+        return self.recall_settings()
+
     def remember(self, pick: str | None = None) -> None:
         """Keep the pick (and the model in use) in ~/.fcc/orb_brain.json: for the next start,
         and for JARVIS, whose own model jobs then use the same model on the same server."""
@@ -328,6 +339,7 @@ class OrbStudio:
             live_view=brain.live_view,
             owner_browser=brain.owner_browser,
             free_other=getattr(brain, "free_other", True),
+            auto_recall=getattr(brain, "auto_recall", True),
         )
         if old is not None and old.as_json() == choice.as_json():
             return

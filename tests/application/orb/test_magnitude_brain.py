@@ -549,6 +549,7 @@ def test_a_picked_magnitude_model_is_kept_for_the_next_start() -> None:
             "live_view": True,  # JARVIS 3.12's switches are kept with the pick (on by default)
             "owner_browser": True,
             "free_other": True,
+            "auto_recall": True,  # 6.15: "Use my notes automatically" (on by default)
         }
     )
     brain = studio_for(fake).brain()  # FCC restarted

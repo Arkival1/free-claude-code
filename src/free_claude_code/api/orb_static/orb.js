@@ -639,6 +639,15 @@
   $("liveView").onchange = (e) => sendWeb({ live_view: e.target.checked });
   $("ownerBrowser").onchange = (e) => sendWeb({ owner_browser: e.target.checked });
   api("/orb/api/web").then(paintWeb).catch(() => {});
+
+  // ---------- "Use my notes automatically" (auto-recall: on unless the owner turns it off) ----------
+  function paintRecall(r) { if (r && typeof r.auto_recall === "boolean") $("autoRecall").checked = r.auto_recall; }
+  $("autoRecall").onchange = (e) => {
+    api("/orb/api/recall", { auto_recall: e.target.checked }).then(paintRecall).catch((err) => {
+      $("info").textContent = err.message; api("/orb/api/recall").then(paintRecall).catch(() => {});
+    });
+  };
+  api("/orb/api/recall").then(paintRecall).catch(() => {});
   refreshEars(true);
 
   refreshVoice(true).then(() => {

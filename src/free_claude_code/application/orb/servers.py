@@ -97,6 +97,9 @@ class BrainChoice:
         True  # JARVIS 3.12: he may use the owner's browser (the owner: on)
     )
     free_other: bool = True  # switching Magnitude/LM Studio frees the other's memory
+    auto_recall: bool = (
+        True  # JARVIS gets matching notes with each message (the owner: on)
+    )
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -109,6 +112,7 @@ class BrainChoice:
             "live_view": self.live_view,
             "owner_browser": self.owner_browser,
             "free_other": self.free_other,
+            "auto_recall": self.auto_recall,
         }
 
 
@@ -142,7 +146,7 @@ def clean_choice(data: Any) -> BrainChoice:
     think_off = dict(THINK_OFF) if isinstance(off, dict) and off == THINK_OFF else {}
     switches = {
         key: data[key] if isinstance(data.get(key), bool) else True
-        for key in ("live_view", "owner_browser", "free_other")
+        for key in ("live_view", "owner_browser", "free_other", "auto_recall")
     }
     return BrainChoice(
         server,

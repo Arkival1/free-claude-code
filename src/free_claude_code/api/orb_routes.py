@@ -186,6 +186,13 @@ class OrbLiveViewPayload(BaseModel):
     live_view: bool
 
 
+class OrbRecallPayload(BaseModel):
+    """Use my notes automatically (auto-recall)."""
+
+    model_config = ConfigDict(extra="forbid")
+    auto_recall: bool
+
+
 class OrbSpeakPayload(BaseModel):
     text: str = Field(min_length=1, max_length=1500)
 
@@ -603,6 +610,20 @@ def orb_set_live_view(
     PC and only go to the local model; web pages on other sites still cannot reach this."""
     require_loopback_admin(request)
     return dict(orb_studio(request).set_web(live_view=payload.live_view))
+
+
+@router.get("/orb/api/recall")
+def orb_recall(request: Request) -> dict[str, object]:
+    """Whether JARVIS gets matching notes with each message (on unless the owner turns it off)."""
+    require_loopback_admin(request)
+    return dict(orb_studio(request).recall_settings())
+
+
+@router.post("/orb/api/recall")
+def orb_set_recall(payload: OrbRecallPayload, request: Request) -> dict[str, object]:
+    """The Orb's settings panel: only the owner's orb window changes it."""
+    require_owner(request)
+    return dict(orb_studio(request).set_recall(payload.auto_recall))
 
 
 def _ears(request: Request) -> LocalEars:

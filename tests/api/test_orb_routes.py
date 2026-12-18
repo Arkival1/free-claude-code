@@ -653,6 +653,22 @@ def test_web_switches_route_reads_and_changes_them():
     assert again == {"live_view": False, "owner_browser": True}  # one at a time
 
 
+def test_recall_route_needs_the_owner_to_change():
+    app, brain = app_with_fake_brain()
+    jarvis = local_client(app, owner=False)
+    assert jarvis.get("/orb/api/recall").json() == {
+        "auto_recall": True
+    }  # on by default
+    assert (
+        jarvis.post("/orb/api/recall", json={"auto_recall": False}).status_code == 403
+    )
+    owner = local_client(app)
+    changed = owner.post("/orb/api/recall", json={"auto_recall": False})
+    assert changed.status_code == 200 and changed.json() == {"auto_recall": False}
+    assert brain.auto_recall is False
+    assert owner.post("/orb/api/recall", json={"auto": True}).status_code == 422
+
+
 def test_web_switches_need_the_owner_token():
     app, brain = app_with_fake_brain()
     jarvis = local_client(app, owner=False)
@@ -714,7 +730,7 @@ def test_every_element_the_orb_script_uses_is_on_the_page():
     made = set(re.findall(r'id="([A-Za-z0-9_-]+)"', page)) | set(
         re.findall(r'\.id = "([A-Za-z0-9_-]+)"', script)
     )
-    assert {"liveView", "ownerBrowser", "liveDot"} <= used
+    assert {"liveView", "ownerBrowser", "liveDot", "autoRecall"} <= used
     assert used <= made, sorted(used - made)
 
 
