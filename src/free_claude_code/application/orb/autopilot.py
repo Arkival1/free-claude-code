@@ -34,6 +34,7 @@ from .brain import (
     estimate_tokens,
     has_images,
     is_vision_refusal,
+    live_message,
     screen_message,
     search_refusal,
     text_tool_calls,
@@ -254,8 +255,11 @@ class Autopilot:
         http: httpx.Client | None = None,
         sleep: Callable[[float], None] = time.sleep,
         timer: Callable[[], float] = time.monotonic,
+        live_frame: Callable[[bool], str | None] | None = None,
     ) -> None:
         self.studio = studio
+        # Live view (the studio's): a fresh picture of the screen after its own desktop steps.
+        self._live_frame = live_frame
         self.state_dir = state_dir
         self._idle = idle_seconds
         self._battery = battery
@@ -707,6 +711,7 @@ class Autopilot:
                 continue
             messages.append({"role": "assistant", "content": text, "tool_calls": calls})
             seen: list[tuple[str, str]] = []
+            acted = False  # a desktop step (click, type, keys) ran this round
             for call in calls:
                 key = self._call_key(call)
                 in_a_row = in_a_row + 1 if key == last_key else 1
@@ -746,6 +751,11 @@ class Autopilot:
                     )
                     continue
                 name, result, raw = self._run_call(call, run_id, seen)
+                acted = acted or (
+                    name.split("__")[-1].startswith(DESKTOP_HANDS)
+                    and allowed_alone(name, self.settings["use_apps"])
+                    and not result.startswith("NOT RUN")
+                )
                 messages.append(
                     {
                         "role": "tool",
@@ -773,11 +783,29 @@ class Autopilot:
             if seen:  # let the model look at the screen it just captured
                 drop_old_images(messages)
                 messages.append(screen_message(seen))
+            elif (
+                acted
+            ):  # its own desktop step brought no picture: Live view looks again
+                self._live_look(messages)
             # Just before the model's memory is full: save the older steps to Obsidian, then trim.
             if estimate_tokens(messages) > limit:
                 self._save_steps(run_id, messages[2:-8])
                 messages = messages[:2] + self._shorten(messages[2:])
         return self._check(run_id, "ran out of turns for this attempt")
+
+    def _live_look(self, messages: list[dict[str, Any]]) -> None:
+        """Live view after its own desktop step: a fresh picture of the screen goes with the next
+        step when it changed (forced while this attempt has none), under the Orb's rules (Live
+        view on, a model that can see). Pictures are never saved with the steps or advised on."""
+        if self._live_frame is None or self.vision is False:
+            return
+        try:
+            frame = self._live_frame(not has_images(messages))
+        except Exception:
+            return
+        if frame:
+            drop_old_images(messages)
+            messages.append(live_message(frame))
 
     @staticmethod
     def _call_key(call: Mapping[str, Any]) -> str:

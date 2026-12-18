@@ -660,6 +660,17 @@ def estimate_tokens(messages: Sequence[Mapping[str, Any]]) -> int:
     return chars // 3 + images * IMAGE_TOKENS + 1
 
 
+def live_message(frame: str) -> dict[str, Any]:
+    """A user turn carrying Live view's picture of the screen."""
+    return {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": LIVE_TEXT},
+            {"type": "image_url", "image_url": {"url": frame}},
+        ],
+    }
+
+
 def screen_message(seen: Sequence[tuple[str, str]]) -> dict[str, Any]:
     """A user turn carrying the newest screenshots, words first (that helps aim)."""
     tools = ", ".join(dict.fromkeys(name for name, _ in seen))
@@ -1080,31 +1091,30 @@ class OrbBrain:
                 },
             )
 
-    def _live_look(self, force: bool) -> None:
-        """Live view: add a fresh picture of the owner's screen, if JARVIS says it changed (or force).
-        Not when it is switched off, the model can't see, or JARVIS is older than 3.12."""
+    def live_frame(self, force: bool) -> str | None:
+        """Live view: a fresh picture of the owner's screen, if JARVIS says it changed (or force).
+        None when it is switched off, the model can't see, or JARVIS is older than 3.12. The
+        picture stays on this PC: it only goes to the local model, and is never saved."""
         if not self.live_view or self.vision is False:
-            return
+            return None
         tool = self.toolbox.has(LIVE_TOOL)
         rich = getattr(self.toolbox, "call_rich", None)
         if not tool or rich is None:
-            return
+            return None
         try:
             _, images = rich(tool, {"force": force})
         except Exception:
+            return None
+        return images[-1] if images else None
+
+    def _live_look(self, force: bool) -> None:
+        """Live view in the chat: the fresh picture goes with the next step (none when the screen
+        hasn't changed: the last picture still stands)."""
+        frame = self.live_frame(force)
+        if not frame:
             return
-        if not images:
-            return  # the screen hasn't changed: the last picture still stands
         drop_old_images(self.history)
-        self.history.append(
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": LIVE_TEXT},
-                    {"type": "image_url", "image_url": {"url": images[-1]}},
-                ],
-            }
-        )
+        self.history.append(live_message(frame))
 
     def _visible_tools(self) -> list[Mapping[str, Any]]:
         return [

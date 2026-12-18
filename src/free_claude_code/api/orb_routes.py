@@ -799,7 +799,12 @@ def _progress(request: Request, label: str, default_title: str):
 def orb_autopilot(request: Request) -> Autopilot:
     pilot = getattr(request.app.state, "orb_autopilot", None)
     if pilot is None:
-        pilot = Autopilot(orb_studio(request), config_dir_path() / "orb_autopilot")
+        studio = orb_studio(request)
+        pilot = Autopilot(
+            studio,
+            config_dir_path() / "orb_autopilot",
+            live_frame=studio.live_frame,  # Live view after its desktop steps
+        )
         request.app.state.orb_autopilot = pilot
     return pilot
 

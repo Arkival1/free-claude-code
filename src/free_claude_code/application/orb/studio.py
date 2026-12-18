@@ -293,6 +293,12 @@ class OrbStudio:
             "owner_browser": bool(getattr(brain, "owner_browser", True)),
         }
 
+    def live_frame(self, force: bool = False) -> str | None:
+        """Live view for the autopilot's desktop steps, under the Orb's rules: a fresh picture of
+        the screen when it changed (or force); None when Live view is off or the model can't see."""
+        frame = getattr(self.brain(), "live_frame", None)
+        return frame(force) if callable(frame) else None
+
     def set_web(
         self, live_view: bool | None = None, owner_browser: bool | None = None
     ) -> dict[str, bool]:
