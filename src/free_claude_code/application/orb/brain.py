@@ -696,6 +696,7 @@ class OrbBrain:
         # JARVIS 3.12 (the owner: "turn everything on"): he may use the owner's browser, and sees the screen
         self.owner_browser = True
         self.live_view = True
+        self.free_other = True  # switching Magnitude/LM Studio frees the other's memory
         self.toolbox = toolbox
         self.skills = skills
         self.model = model

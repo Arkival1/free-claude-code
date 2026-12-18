@@ -10,13 +10,14 @@ from typing import Any
 
 from .activity import ActivityBoard
 from .advisor import Advisor, Sender, ToolCatalog
-from .brain import OrbBrain, OrbReply
+from .brain import OrbBrain, OrbReply, lms_command
 from .ears import LocalEars
 from .servers import (
     LM_STUDIO,
     MAGNITUDE,
     MAGNITUDE_URL,
     BrainChoice,
+    free_other_app,
     load_choice,
     save_choice,
     server_name,
@@ -93,6 +94,11 @@ class OrbStudio:
         self._brain: OrbBrain | None = None
         self._toolbox: Any = None
         self._saved: BrainChoice | None = None  # the model choice last kept on disk
+        # Switching Magnitude/LM Studio frees the other app's memory (tests swap this out).
+        self.free_app: Callable[[str], object] = lambda server: free_other_app(
+            server, lms=lms_command
+        )
+        self._freeing: threading.Thread | None = None
         self._remember_lock = (
             threading.Lock()
         )  # two answers ending together save in turn
@@ -236,6 +242,7 @@ class OrbStudio:
         if choice is None:
             return
         brain.live_view, brain.owner_browser = choice.live_view, choice.owner_browser
+        brain.free_other = choice.free_other
         brain.set_thinking(choice.think)
         if choice.server in brain.servers and (
             choice.model or choice.server != brain.server
@@ -248,10 +255,18 @@ class OrbStudio:
         model: str | None,
         server: str | None = None,
         think: str | None = None,
+        free_other: bool | None = None,
     ) -> None:
         """The owner picked in the orb settings: a model (on a server), "(loaded model)"
-        (model None: LM Studio's loaded one), or only how much to think."""
+        (model None: LM Studio's loaded one), only how much to think, or only whether a
+        switch frees the other app's memory."""
         brain = self.brain()
+        if free_other is not None:
+            brain.free_other = bool(free_other)
+            if model is None and server is None and think is None:
+                self.remember()
+                return
+        before = brain.server
         if think is not None:
             brain.set_thinking(think)
         if model:
@@ -262,6 +277,12 @@ class OrbStudio:
             self.remember(pick="")
         else:
             self.remember()
+        if brain.server != before and getattr(brain, "free_other", True):
+            # After the switch is saved, and never in the owner's way: a background thread.
+            self._freeing = threading.Thread(
+                target=self.free_app, args=(before,), name="orb-free-other", daemon=True
+            )
+            self._freeing.start()
 
     # ---------- JARVIS 3.12 on the web: Live view and the owner's browser (both on) ----------
     def web_settings(self) -> dict[str, bool]:
@@ -306,6 +327,7 @@ class OrbStudio:
             in_use=in_use,
             live_view=brain.live_view,
             owner_browser=brain.owner_browser,
+            free_other=getattr(brain, "free_other", True),
         )
         if old is not None and old.as_json() == choice.as_json():
             return

@@ -564,7 +564,11 @@
         o.selected = x.id === m.current && (!x.server || x.server === m.server); sel.appendChild(o);
       }
       if (m.think) $("think").value = m.think;
+      if (typeof m.free_other === "boolean") $("freeOther").checked = m.free_other;
     } catch (err) { $("info").textContent = err.message; }
+  };
+  $("freeOther").onchange = (e) => {
+    api("/orb/api/model", { free_other: e.target.checked }).catch((err) => { $("info").textContent = err.message; });
   };
   const lookSel = $("look");
   for (const [key, th] of Object.entries(THEMES)) {

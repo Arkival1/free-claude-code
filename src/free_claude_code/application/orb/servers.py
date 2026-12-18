@@ -96,6 +96,7 @@ class BrainChoice:
     owner_browser: bool = (
         True  # JARVIS 3.12: he may use the owner's browser (the owner: on)
     )
+    free_other: bool = True  # switching Magnitude/LM Studio frees the other's memory
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -107,6 +108,7 @@ class BrainChoice:
             "in_use": self.in_use,
             "live_view": self.live_view,
             "owner_browser": self.owner_browser,
+            "free_other": self.free_other,
         }
 
 
@@ -140,7 +142,7 @@ def clean_choice(data: Any) -> BrainChoice:
     think_off = dict(THINK_OFF) if isinstance(off, dict) and off == THINK_OFF else {}
     switches = {
         key: data[key] if isinstance(data.get(key), bool) else True
-        for key in ("live_view", "owner_browser")
+        for key in ("live_view", "owner_browser", "free_other")
     }
     return BrainChoice(
         server,
@@ -191,10 +193,11 @@ def save_choice(choice: BrainChoice, path: Path | None = None) -> Path:
 # ---------------------------------------------------------------- starting Magnitude
 
 
-def magnitude_commands() -> list[list[str]]:
-    """Ways to open Magnitude here: its command (app open), else the desktop app itself."""
-    found: list[list[str]] = []
+def magnitude_cli() -> str | None:
+    """Magnitude's command (on PATH, in ~/.magnitude/bin, or its Windows install), if any."""
     command = shutil.which("magnitude")
+    if command:
+        return command
     local = os.environ.get("LOCALAPPDATA", "")
     places = [
         Path.home() / ".magnitude" / "bin" / name
@@ -202,8 +205,14 @@ def magnitude_commands() -> list[list[str]]:
     ]
     if local:
         places.append(Path(local) / "Programs" / "Magnitude CLI" / "magnitude.exe")
-    if not command:
-        command = next((str(p) for p in places if p.is_file()), None)
+    return next((str(p) for p in places if p.is_file()), None)
+
+
+def magnitude_commands() -> list[list[str]]:
+    """Ways to open Magnitude here: its command (app open), else the desktop app itself."""
+    found: list[list[str]] = []
+    local = os.environ.get("LOCALAPPDATA", "")
+    command = magnitude_cli()
     if command:
         found.append([command, "app", "open"])
     if local:
@@ -242,6 +251,41 @@ def launch(command: list[str]) -> None:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     )
+
+
+def run_quiet(command: list[str]) -> None:
+    """Run a short command with no console window, waiting for it (at most 90 s)."""
+    subprocess.run(
+        command,
+        capture_output=True,
+        timeout=90,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+
+def free_other_app(
+    server: str,
+    *,
+    lms: Callable[[], str | None],
+    magnitude: Callable[[], str | None] = magnitude_cli,
+    run: Callable[[list[str]], object] = run_quiet,
+) -> bool:
+    """Free the memory of the app the owner just switched away from: LM Studio unloads its
+    models, Magnitude stops its model (a 16 GB laptop holds one big model). Never raises."""
+    if server == LM_STUDIO:
+        command, args = lms(), ["unload", "--all"]
+    elif server == MAGNITUDE:
+        command, args = magnitude(), ["models", "stop"]
+    else:
+        return False
+    if not command:
+        return False
+    try:
+        run([command, *args])
+    except OSError, subprocess.SubprocessError:
+        return False
+    return True
 
 
 def start_magnitude(

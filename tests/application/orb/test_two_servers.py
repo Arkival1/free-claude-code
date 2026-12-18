@@ -3,6 +3,7 @@ Part 0): the Orb keeps its own tool-server list, so LM Studio can be closed or u
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -160,3 +161,125 @@ def test_removing_without_lmstudio_takes_it_out_of_the_orbs_list(
     _record(tmp_path)
     _installer(tmp_path, lms, fcc).remove("godot")
     assert servers_in(fcc) == {"jarvis-clean-v3": JARVIS}
+
+
+# ---------------------------------------------------------------- switching frees the other app's memory
+
+from free_claude_code.application.orb import OrbStudio  # noqa: E402
+from free_claude_code.application.orb.servers import (  # noqa: E402
+    LM_STUDIO,
+    MAGNITUDE,
+    free_other_app,
+    load_choice,
+)
+
+
+def test_freeing_lmstudio_unloads_its_models() -> None:
+    ran: list[list[str]] = []
+    assert free_other_app(LM_STUDIO, lms=lambda: "lms.exe", run=ran.append) is True
+    assert ran == [["lms.exe", "unload", "--all"]]
+
+
+def test_freeing_magnitude_stops_its_model() -> None:
+    ran: list[list[str]] = []
+    assert free_other_app(
+        MAGNITUDE, lms=lambda: None, magnitude=lambda: "magnitude.exe", run=ran.append
+    )
+    assert ran == [["magnitude.exe", "models", "stop"]]
+
+
+def test_a_missing_cli_or_a_failing_one_never_raises() -> None:
+    assert free_other_app(LM_STUDIO, lms=lambda: None) is False
+
+    def boom(command: list[str]) -> None:
+        raise OSError("gone")
+
+    assert (
+        free_other_app(MAGNITUDE, lms=lambda: None, magnitude=lambda: "m", run=boom)
+        is False
+    )
+
+
+class _Brain:
+    """Just what set_model touches: the server in use and its switch."""
+
+    def __init__(self) -> None:
+        self.server, self.model, self.think = LM_STUDIO, "", "auto"
+        self.servers = {
+            LM_STUDIO: "http://127.0.0.1:1234/v1",
+            MAGNITUDE: "http://127.0.0.1:10100/inference/v1",
+        }
+        self.free_other = True
+
+    def use(self, server: str | None, model: str | None) -> None:
+        self.server, self.model = server or self.server, model or ""
+
+    def set_thinking(self, think: str) -> None:
+        self.think = think
+
+
+def _studio() -> tuple[OrbStudio, _Brain, list[str]]:
+    brain = _Brain()
+    studio = OrbStudio(
+        lambda: "http://127.0.0.1:1234/v1",
+        toolbox_factory=lambda: None,
+        brain_factory=lambda **kw: cast(Any, brain),
+    )
+    freed: list[str] = []
+    studio.free_app = freed.append
+    studio.brain()
+    return studio, brain, freed
+
+
+def _settle(studio: OrbStudio) -> None:
+    thread = getattr(studio, "_freeing", None)
+    if thread is not None:
+        thread.join(5)
+
+
+def test_switching_to_magnitude_unloads_lmstudio() -> None:
+    studio, _brain, freed = _studio()
+    studio.set_model("qwen4-35b", MAGNITUDE)
+    _settle(studio)
+    assert freed == [LM_STUDIO]
+
+
+def test_switching_to_lmstudio_stops_magnitude() -> None:
+    studio, brain, freed = _studio()
+    brain.server = MAGNITUDE
+    studio.set_model("qwen3.5-4b", LM_STUDIO)
+    _settle(studio)
+    assert freed == [MAGNITUDE]
+
+
+def test_same_server_frees_nothing() -> None:
+    studio, _brain, freed = _studio()
+    studio.set_model("another-lmstudio-model", LM_STUDIO)
+    _settle(studio)
+    assert freed == []
+
+
+def test_switch_off_frees_nothing_and_changes_no_model() -> None:
+    studio, brain, freed = _studio()
+    studio.set_model(None, free_other=False)  # the checkbox alone: no model switch
+    assert brain.free_other is False and brain.server == LM_STUDIO and brain.model == ""
+    studio.set_model("qwen4-35b", MAGNITUDE)
+    _settle(studio)
+    assert freed == []
+
+
+class _NoTools:
+    def tools(self) -> list[dict]:
+        return []
+
+    def has(self, suffix: str) -> str | None:
+        return None
+
+
+def test_free_other_is_kept_after_a_restart() -> None:
+    studio = OrbStudio(lambda: "http://127.0.0.1:1234/v1", toolbox_factory=_NoTools)
+    studio.set_model(None, free_other=False)
+    saved = load_choice()
+    assert saved is not None and saved.free_other is False
+    again = OrbStudio(lambda: "http://127.0.0.1:1234/v1", toolbox_factory=_NoTools)
+    assert again.brain().free_other is False

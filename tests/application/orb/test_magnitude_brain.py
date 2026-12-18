@@ -548,6 +548,7 @@ def test_a_picked_magnitude_model_is_kept_for_the_next_start() -> None:
             "in_use": BIG,
             "live_view": True,  # JARVIS 3.12's switches are kept with the pick (on by default)
             "owner_browser": True,
+            "free_other": True,
         }
     )
     brain = studio_for(fake).brain()  # FCC restarted
@@ -622,7 +623,12 @@ def test_the_routes_list_both_servers_and_take_a_server_and_thinking() -> None:
     picked = client.post(
         "/orb/api/model", json={"model": BIG, "server": MAGNITUDE, "think": "off"}
     )
-    assert picked.json() == {"model": BIG, "server": MAGNITUDE, "think": "off"}
+    assert picked.json() == {
+        "model": BIG,
+        "server": MAGNITUDE,
+        "think": "off",
+        "free_other": True,
+    }
     assert client.post("/orb/api/model", json={"server": "Ollama"}).status_code == 422
     assert client.post("/orb/api/model", json={"think": "max"}).status_code == 422
 

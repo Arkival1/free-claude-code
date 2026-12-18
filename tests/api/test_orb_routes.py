@@ -716,3 +716,14 @@ def test_every_element_the_orb_script_uses_is_on_the_page():
     )
     assert {"liveView", "ownerBrowser", "liveDot"} <= used
     assert used <= made, sorted(used - made)
+
+
+def test_model_route_reads_and_sets_free_other():
+    app, brain = app_with_fake_brain()
+    owner = local_client(app)
+    assert owner.get("/orb/api/models").json()["free_other"] is True
+    changed = owner.post("/orb/api/model", json={"free_other": False})
+    assert changed.status_code == 200
+    assert changed.json()["free_other"] is False
+    assert brain.free_other is False
+    assert owner.get("/orb/api/models").json()["free_other"] is False

@@ -83,6 +83,8 @@ class OrbModelPayload(BaseModel):
     server: Literal["LM Studio", "Magnitude"] | None = None
     # How much JARVIS thinks (Magnitude's models): auto, off or on (None: unchanged)
     think: Literal["auto", "off", "on"] | None = None
+    # Switching Magnitude/LM Studio frees the other app's memory (None: unchanged)
+    free_other: bool | None = None
 
 
 class OrbAdvisorPayload(BaseModel):
@@ -279,6 +281,7 @@ async def orb_models(request: Request) -> dict[str, object]:
         "current": brain.model,
         "server": brain.server,
         "think": brain.think,
+        "free_other": brain.free_other,
     }
 
 
@@ -289,10 +292,19 @@ async def orb_set_model(
     require_loopback_admin(request)
     studio = orb_studio(request)
     await asyncio.to_thread(
-        studio.set_model, payload.model, payload.server, payload.think
+        studio.set_model,
+        payload.model,
+        payload.server,
+        payload.think,
+        payload.free_other,
     )
     brain = studio.brain()
-    return {"model": brain.model, "server": brain.server, "think": brain.think}
+    return {
+        "model": brain.model,
+        "server": brain.server,
+        "think": brain.think,
+        "free_other": brain.free_other,
+    }
 
 
 @router.post("/orb/api/chat")
