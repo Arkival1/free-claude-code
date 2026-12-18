@@ -5,6 +5,7 @@ that moment only."""
 import json
 from typing import Any
 
+from free_claude_code.application.orb.autopilot import allowed_alone
 from free_claude_code.application.orb.owner_words import grant_key
 from tests.application.orb.test_autopilot import (
     DONE,
@@ -173,3 +174,34 @@ def test_activity_lines_say_on_his_own(tmp_path) -> None:
     feed = [item["text"] for item in studio.activity.snapshot()["feed"]]
     assert "On his own: used jarvis__workspace_write" in feed
     assert not [line for line in feed if "Autopilot" in line]
+
+
+def test_studying_alone_never_sets_aside_carries_on_or_deletes() -> None:
+    # The owner's own decisions, like workflow_approve: only his buttons, or his words in the chat.
+    for tool in ("workflow_set_aside", "workflow_carry_on", "workflow_delete"):
+        assert not allowed_alone(f"jarvis__{tool}"), tool
+
+
+def test_the_set_aside_list_shows_while_paused_or_switched_off(tmp_path) -> None:
+    # Set aside before FCC restarted, or from the chat: the list shows it without resuming.
+    for how in ("paused", "off"):
+        jarvis = AsideJarvis()
+        jarvis.status = "set_aside"
+        pilot, *_ = make(tmp_path / how, jarvis=jarvis)
+        if how == "paused":
+            pilot.set_paused(True)
+        else:
+            pilot.update_settings({"enabled": False})
+        assert pilot.step() == 30.0
+        assert pilot.status()["set_aside"] == [PLAN]
+
+
+def test_a_jarvis_that_does_not_answer_leaves_a_pause_a_pause(tmp_path) -> None:
+    class Gone(AsideJarvis):
+        def call(self, name: str, args: dict[str, Any]) -> str:
+            raise RuntimeError("JARVIS is not running")
+
+    pilot, *_ = make(tmp_path, jarvis=Gone())
+    pilot.set_paused(True)
+    assert pilot.step() == 30.0
+    assert (pilot.state, pilot.why) == ("paused", "paused by the owner")

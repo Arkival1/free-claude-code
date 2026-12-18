@@ -123,6 +123,11 @@ BLOCKED_WHILE_ALONE = (
     "browser_back",
     "desktop_screen_live",
     "orb_owner_grants",
+    # JARVIS 3.12.2: set aside, carry on and delete are the owner's Cancel, Carry on and Delete
+    # (or his words in the chat), never something JARVIS decides alone.
+    "workflow_set_aside",
+    "workflow_carry_on",
+    "workflow_delete",
 )
 
 
@@ -640,6 +645,9 @@ class Autopilot:
                 if self.paused
                 else "studying on his own is switched off",
             )
+            # The list still shows what is set aside (JARVIS not answering: the last copy stays).
+            with contextlib.suppress(Exception):
+                self._read_set_aside()
             return 30.0
         if self._owner_talking():
             self.state, self.why = "waiting", "you are talking to JARVIS"
