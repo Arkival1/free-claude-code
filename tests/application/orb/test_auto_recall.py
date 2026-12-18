@@ -300,3 +300,31 @@ def test_the_first_briefing_leaves_notes_about_the_message_to_recall() -> None:
         brain.auto_recall = on
         brain.ask(text)
         assert ("memory_resume", {"query": query, "max_chars": 3000}) in jarvis.calls
+
+
+def test_jarvis_own_tool_guide_and_index_notes_are_not_recalled() -> None:
+    """The real check: "save that as a note" recalled JARVIS's own Tool Guide, whose example names
+    "Priya", and the model saved a made-up "Priya s Transcript" note."""
+    guide = {
+        "title": "Tool Guide",
+        "file": "JARVIS_Brain/Tools/Tool Guide.md",
+        "text": "| godot tilemaps paint | `godot_add_shape` | name=Priya |",
+    }
+    index = {
+        "title": "Memory Index",
+        "file": "JARVIS_Brain/Memory/Memory Index.md",
+        "text": "- [[Godot tilemaps]] paint godot tilemaps with the terrain tool",
+    }
+    brain = brain_with(Model(), Notes([guide, index, GODOT]), Clock())
+    recall = brain._recall("how do I paint godot tilemaps again?")
+    assert "«Godot tilemaps»" in recall
+    assert "Tool Guide" not in recall and "Memory Index" not in recall
+
+
+@pytest.mark.parametrize(
+    "text", ["save that as a note", "keep that note please", "open it and play it"]
+)
+def test_a_command_with_no_topic_asks_nothing(text: str) -> None:
+    jarvis = Notes([GODOT])
+    brain_with(Model(), jarvis, Clock()).ask(text)
+    assert jarvis.asked() == []

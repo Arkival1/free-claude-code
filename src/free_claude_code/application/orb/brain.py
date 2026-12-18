@@ -107,8 +107,12 @@ _RECALL_STOP_WORDS = (
     "were will would could should just then them they his her its our how why when where "
     "who which whats again make made get got want need know tell show give use using one "
     "all any some more now today jarvis sir there their than also did does doing done has "
-    "had not but out let lets like much very really thing things something"
+    "had not but out let lets like much very really thing things something "
+    # commands, not topics ("save that as a note" is about nothing in his notes)
+    "save note notes keep open close start stop play show add put send click type"
 )
+# JARVIS's own reference notes in the vault (its tool guide, the index pages): not the owner's notes.
+_NOT_HIS_NOTES = ("JARVIS_Brain/Tools/",)
 _RECALL_STOP = frozenset(_RECALL_STOP_WORDS.split())
 # JARVIS 3.12: the owner's own browser is offered only when his words ask for it (his own window first).
 OWNER_BROWSER_TOOL = "browser_open_yours"
@@ -336,8 +340,9 @@ _SIMPLE_WORDS = re.compile(
     re.I,
 )
 SEARCH_WORDS = ("search", "light_research", "research_learn")
-# "research" contains "search", but this one only reads the research settings.
-NOT_A_SEARCH = ("research_settings",)
+# "research" contains "search", but this one only reads the research settings; the other only
+# saves the last web search (JARVIS 3.12.1).
+NOT_A_SEARCH = ("research_settings", "search_the_web_save")
 # Searches on this PC (documents, offline Wikipedia, notes, memory): research looks here first,
 # so they never use up the web searches allowed for one message.
 LOCAL_SEARCHES = (
@@ -1403,8 +1408,13 @@ class OrbBrain:
         for answer in self._timed_calls(asks):
             for key, title, body in recall_hits(answer):
                 shared = wanted & recall_words(f"{title} {body}")
-                if key in notes or len(shared) < min(2, len(wanted)):
-                    continue  # given already, or only about something else
+                if (
+                    key in notes
+                    or key.startswith(_NOT_HIS_NOTES)
+                    or title.endswith(" Index")
+                    or len(shared) < min(2, len(wanted))
+                ):
+                    continue  # given already, JARVIS's own page, or about something else
                 notes[key] = (
                     f"«{one_line(title, 80)}»: {one_line(body, _RECALL_SNIPPET)}"
                 )

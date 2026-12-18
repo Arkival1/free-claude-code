@@ -284,3 +284,21 @@ def test_link_note_and_background_refusal_without_removing_tools() -> None:
     assert "open it with browser_open" in last_user_text(model.requests[1])
     refusal = [m for m in brain.history if m.get("role") == "tool"][-1]["content"]
     assert refusal.startswith("NOT RUN") and "browser_open(" in refusal
+
+
+def test_saving_a_web_search_is_not_a_search() -> None:
+    """search_the_web_save (JARVIS 3.12.1) only saves the last findings: the search guard never
+    counts or refuses it, even after the message's web searches are used up."""
+    from free_claude_code.application.orb.brain import search_refusal
+
+    searched: list[tuple[str, set[str]]] = [("search_the_web", {"coyote", "time"})]
+    save = {"function": {"name": "search_the_web_save", "arguments": "{}"}}
+    assert search_refusal(save, "search_the_web_save", searched, 1) == ""
+    assert searched == [("search_the_web", {"coyote", "time"})]
+    again = {
+        "function": {
+            "name": "search_the_web",
+            "arguments": '{"question": "coyote time"}',
+        }
+    }
+    assert search_refusal(again, "search_the_web", searched, 3).startswith("NOT RUN")
