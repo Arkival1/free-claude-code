@@ -513,6 +513,8 @@ _MAGNITUDE_ERRORS: tuple[tuple[tuple[str, ...], str], ...] = (
     ),
     (
         (
+            "memory_shortage",  # Magnitude: "Not enough system memory right now. This model needs..."
+            "not enough system memory",
             "out of memory",
             "not enough memory",
             "insufficient memory",
@@ -521,8 +523,10 @@ _MAGNITUDE_ERRORS: tuple[tuple[tuple[str, ...], str], ...] = (
             "failed to allocate",
             "outofdevicememory",
         ),
-        "Magnitude ran out of memory for the model. Close big programs (games, a browser with "
-        "many tabs), or pick a smaller quant in Magnitude, then ask again.",
+        "Magnitude can't load the model: your laptop doesn't have enough free memory right "
+        "now{numbers}. If LM Studio is open, close it (a model loaded there holds memory too), "
+        "and close big programs (games, browsers with many tabs), then ask again. Or pick a "
+        "smaller model in Magnitude.",
     ),
     (
         ("failed to load", "could not load", "error loading model"),
@@ -537,11 +541,23 @@ _MAGNITUDE_ERRORS: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 
+_MEMORY_NUMBERS = re.compile(
+    r"needs ([\d.]+) ?GB of system memory and ([\d.]+) ?GB is available", re.IGNORECASE
+)
+
+
+def _memory_numbers(text: str) -> str:
+    """ " (it needs 3.7 GB, 3.2 GB is free)", from Magnitude's own words, or ""."""
+    found = _MEMORY_NUMBERS.search(text)
+    return f" (it needs {found[1]} GB, {found[2]} GB is free)" if found else ""
+
+
 def plain_lmstudio_error(status: int, text: str, server: str = LM_STUDIO) -> str:
     """One line the owner can act on, then the server's own words (shortened) for whoever helps."""
     low = text.casefold()
     for words, plain in _MAGNITUDE_ERRORS if server == MAGNITUDE else _LMS_ERRORS:
         if any(w in low for w in words):
+            plain = plain.replace("{numbers}", _memory_numbers(text))
             return f"{plain} ({server} said: {text.strip()[:160]})"
     return f"{server} answered {status}: {text.strip()[:300]}"
 

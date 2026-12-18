@@ -13,6 +13,10 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.14.1: when Magnitude is short of memory, the Orb says so plainly
+(how much the model needs and how much is free) and what to close: LM Studio
+if it's open (a model loaded there holds memory too), and big programs.
+
 New in 6.14: JARVIS uses websites on your screen. Send him a link, or say
 "go on the web" or "search for ...": he opens it in his own browser window
 and scrolls, clicks, types and goes back, seeing each step as he goes. He uses

@@ -375,6 +375,45 @@ def test_magnitude_errors_are_one_plain_line() -> None:
     )
 
 
+# The owner's laptop, 2026-12-18 (16 GB, the 35B model): the Orb showed this raw.
+MEMORY_SHORTAGE = (
+    '{"error":{"message":"Not enough system memory right now. This model needs 3.7 GB of '
+    "system memory and 3.2 GB is available. Quit apps you aren't using, or choose a smaller "
+    'model.","type":"model_error","param":"model","code":"memory_shortage"}}'
+)
+
+
+def test_magnitude_short_of_memory_is_said_plainly_with_its_numbers() -> None:
+    brain = make(FakeServers([{"_status": 409, "_text": MEMORY_SHORTAGE}]), model=BIG)
+    with pytest.raises(RuntimeError) as caught:
+        brain.ask("hi")
+    said = str(caught.value)
+    assert said.startswith(
+        "Magnitude can't load the model: your laptop doesn't have enough free memory"
+    )
+    assert "needs 3.7 GB, 3.2 GB is free" in said
+    assert "LM Studio" in said  # its model may still be holding memory
+    assert "Magnitude answered 409" not in said
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"error":{"code":"memory_shortage","message":"Not enough memory."}}',
+        "Not enough system memory right now.",
+        "out of memory",
+    ],
+)
+def test_any_magnitude_memory_shortage_gets_the_plain_line(text: str) -> None:
+    said = plain_lmstudio_error(409, text, MAGNITUDE)
+    assert said.startswith(
+        "Magnitude can't load the model: your laptop doesn't have enough free memory"
+    )
+    assert (
+        "{" not in said.split("(Magnitude said")[0]
+    )  # no placeholder left without numbers
+
+
 def test_when_magnitude_is_closed_the_owner_is_told_to_open_magnitude() -> None:
     brain = make(FakeServers(down={MAGNITUDE}))
     with pytest.raises(RuntimeError) as caught:
@@ -718,7 +757,12 @@ def test_every_magnitude_error_becomes_one_short_plain_line(seed: int) -> None:
     status = r.choice([400, 404, 500, 503])
     out = plain_lmstudio_error(status, raw * r.randint(1, 5), MAGNITUDE)
     assert out.startswith("Magnitude") or out.startswith("The conversation")
-    assert "LM Studio" not in out and len(out) < 700
+    # LM Studio is named only as something to close when memory is short (a model loaded there holds it)
+    memory = "out of memory" in raw
+    assert "LM Studio" not in out or (
+        memory and "If LM Studio is open, close it" in out
+    )
+    assert len(out) < 700
 
 
 @pytest.mark.parametrize("seed", _cases("think-body", 300))
