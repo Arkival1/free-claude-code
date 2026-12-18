@@ -1,12 +1,16 @@
 """The orb's tools: the stdio MCP servers listed in LM Studio's mcp.json."""
 
 import json
+import os
 import re
+import tempfile
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+
+from free_claude_code.config import paths
 
 from .mcp_stdio import McpError, McpServerSpec, McpStdioClient
 
@@ -65,6 +69,57 @@ def lmstudio_mcp_paths(home: Path | None = None) -> list[Path]:
         base / ".lmstudio" / "mcp.json",
         base / ".cache" / "lm-studio" / "mcp.json",
     ]
+
+
+def fcc_mcp_path() -> Path:
+    """The Orb's own tool-server list (LM Studio's mcp.json format), so LM Studio can be
+    closed or uninstalled and the Orb still has JARVIS."""
+    return paths.config_dir_path() / "mcp.json"
+
+
+def _read_servers(path: Path) -> dict[str, Any] | None:
+    """The mcpServers of an mcp.json, or None when it can't be read (missing, broken, odd)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except OSError, ValueError:
+        return None
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    return servers if isinstance(servers, dict) else None
+
+
+def write_mcp_list(path: Path, servers: Mapping[str, Any]) -> None:
+    """Save an mcp.json in one step (a reader never sees half a file)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".mcp-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump({"mcpServers": dict(servers)}, out, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def sync_mcp_lists(fcc_path: Path, lmstudio_paths: Sequence[Path]) -> Path:
+    """The Orb's list: made from LM Studio's on the first start, then given LM Studio's entries
+    (they win: LM Studio's file is where the owner fixes a path) while keeping servers only the
+    Orb has. LM Studio's file is only ever read. Returns the Orb's list path (it may not exist
+    yet when there is nothing to put in it)."""
+    lms = next(
+        (
+            found
+            for found in (_read_servers(p) for p in lmstudio_paths if p.is_file())
+            if found is not None
+        ),
+        None,
+    )
+    own = _read_servers(fcc_path) if fcc_path.is_file() else None
+    if own is None and fcc_path.is_file():
+        return fcc_path  # the Orb's own list is broken: leave it for the owner to see
+    merged = {**(own or {}), **(lms or {})}
+    if merged and merged != own:
+        write_mcp_list(fcc_path, merged)
+    return fcc_path
 
 
 def load_server_specs(path: Path) -> tuple[list[McpServerSpec], list[str]]:
@@ -180,20 +235,27 @@ class McpToolbox:
         self.problems: list[str] = list(skipped)
 
     @classmethod
-    def from_lmstudio(cls, paths: Iterable[Path] | None = None) -> McpToolbox:
-        for path in paths or lmstudio_mcp_paths():
-            if path.is_file():
-                try:
-                    specs, skipped = load_server_specs(path)
-                except (OSError, ValueError) as exc:
-                    return cls([], skipped=[f"Could not read {path}: {exc}"])
-                # Tell JARVIS it runs inside FCC (its autopilot), not in LM Studio's chat.
-                specs = [
-                    replace(s, env={**dict(s.env), "JARVIS_DRIVER": "fcc"})
-                    for s in specs
-                ]
-                return cls(specs, skipped=skipped)
-        return cls([], skipped=["LM Studio mcp.json not found (no tools yet)"])
+    def from_lmstudio(
+        cls, paths: Iterable[Path] | None = None, *, fcc_path: Path | None = None
+    ) -> McpToolbox:
+        """The tool servers in the Orb's own list (kept in step with LM Studio's mcp.json while
+        LM Studio is installed; still there when it is not)."""
+        lms_paths = list(paths) if paths is not None else lmstudio_mcp_paths()
+        own = sync_mcp_lists(fcc_path or fcc_mcp_path(), lms_paths)
+        if not own.is_file():
+            return cls(
+                [],
+                skipped=[
+                    "Tool list not found (LM Studio's mcp.json or the Orb's ~/.fcc/mcp.json): no tools yet"
+                ],
+            )
+        try:
+            specs, skipped = load_server_specs(own)
+        except (OSError, ValueError) as exc:
+            return cls([], skipped=[f"Could not read {own}: {exc}"])
+        # Tell JARVIS it runs inside FCC (its autopilot), not in LM Studio's chat.
+        specs = [replace(s, env={**dict(s.env), "JARVIS_DRIVER": "fcc"}) for s in specs]
+        return cls(specs, skipped=skipped)
 
     @property
     def server_names(self) -> list[str]:

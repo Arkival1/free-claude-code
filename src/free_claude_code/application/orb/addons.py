@@ -213,9 +213,11 @@ class AddonInstaller:
         sleep: Callable[[float], None] = time.sleep,
         on_change: Callable[[], None] | None = None,
         note: Callable[[str], None] | None = None,
+        fcc_mcp: Path | None = None,
     ) -> None:
         self.home = Path(home)
         self.mcp_paths = list(mcp_paths)
+        self.fcc_mcp = fcc_mcp  # the Orb's own list (None: ~/.fcc/mcp.json)
         self.http = http or httpx.Client(
             timeout=httpx.Timeout(60.0, connect=10.0),
             follow_redirects=True,
@@ -912,17 +914,39 @@ class AddonInstaller:
                 dest.write_bytes(z.read(m))
         return target
 
-    def _mcp_json(self) -> Path:
+    def _mcp_json(self) -> Path | None:
+        """LM Studio's mcp.json, made empty when LM Studio is installed without one; None when
+        LM Studio is not installed (its folder is not there)."""
         for path in self.mcp_paths:
             if path.is_file():
                 return path
-        path = self.mcp_paths[0]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('{"mcpServers": {}}', encoding="utf-8")
-        return path
+        for path in self.mcp_paths:
+            if path.parent.is_dir():
+                path.write_text('{"mcpServers": {}}', encoding="utf-8")
+                return path
+        return None
 
     def _add_to_mcp_json(self, name: str, entry: dict[str, Any]) -> Path:
+        """Add a tool server to the Orb's own list, and to LM Studio's while it is installed."""
+        from .toolbox import fcc_mcp_path, sync_mcp_lists, write_mcp_list
+
+        own = self.fcc_mcp or fcc_mcp_path()
         path = self._mcp_json()
+        if path is None:
+            sync_mcp_lists(own, self.mcp_paths)
+            servers = (
+                json.loads(own.read_text(encoding="utf-8-sig"))["mcpServers"]
+                if own.is_file()
+                else {}
+            )
+            if (
+                name in servers
+                and servers[name] != entry
+                and name in ("jarvis-clean-v3",)
+            ):
+                raise ValueError("That name is taken by JARVIS himself.")
+            write_mcp_list(own, {**servers, name: entry})
+            return own
         data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
         if not isinstance(data, dict):
             data = {}
@@ -940,7 +964,37 @@ class AddonInstaller:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         tmp.replace(path)
+        sync_mcp_lists(own, [path])  # the Orb's own list gets it too
         return path
+
+    def _drop_from_mcp_lists(self, server: str) -> None:
+        """Take a tool server out of LM Studio's list (while installed, with a backup) and the
+        Orb's own list, so the next sync does not bring it back."""
+        from .toolbox import fcc_mcp_path, write_mcp_list
+
+        path = self._mcp_json()
+        if path is not None:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
+            except ValueError:
+                data = None
+            servers = data.get("mcpServers") if isinstance(data, dict) else None
+            if isinstance(servers, dict) and server in servers:
+                shutil.copy2(
+                    path,
+                    path.with_name(f"mcp.backup-{time.strftime('%Y%m%d-%H%M%S')}.json"),
+                )
+                servers.pop(server, None)
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                tmp.replace(path)
+        own = self.fcc_mcp or fcc_mcp_path()
+        try:
+            mine = json.loads(own.read_text(encoding="utf-8-sig"))["mcpServers"]
+        except OSError, ValueError, KeyError, TypeError:
+            return
+        if isinstance(mine, dict) and server in mine:
+            write_mcp_list(own, {k: v for k, v in mine.items() if k != server})
 
     def _inbox(self) -> Path:
         if self.jarvis is None:
@@ -1064,18 +1118,7 @@ class AddonInstaller:
         if record is None:
             raise ValueError(f"Nothing called {name!r} was added from a link.")
         if record.get("server"):
-            path = self._mcp_json()
-            data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
-            servers = data.get("mcpServers") if isinstance(data, dict) else None
-            if isinstance(servers, dict) and record["server"] in servers:
-                shutil.copy2(
-                    path,
-                    path.with_name(f"mcp.backup-{time.strftime('%Y%m%d-%H%M%S')}.json"),
-                )
-                servers.pop(record["server"], None)
-                tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-                tmp.replace(path)
+            self._drop_from_mcp_lists(str(record["server"]))
             if self.on_change is not None:
                 self.on_change()
         folder = record.get("folder")
