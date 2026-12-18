@@ -119,9 +119,29 @@ owner gives him. The design keeps the password away from the model, the chat and
 - Icons: `.ico` files made from FCC's `app-icon.svg` and JARVIS's orb colours.
 - The shortcuts carry an AppUserModelID so Windows shows the app's own icon, not Python's.
 
+## Part 6 — A "web search" skill: gather and answer, nothing else
+
+The owner: "add a skill called web search, it just gathers info for me or itself, no test no quiz, it just uses
+the context and its understanding".
+
+- **JARVIS's new tool `search_the_web(question, depth)`** (`depth`: quick, normal or deep):
+  - It makes 1–3 searches and reads the best pages in the background (light research's engine, nothing on the
+    owner's screen).
+  - It returns the useful passages with their sources.
+  - **No Obsidian note, no self-check, no test, no quiz**, ever.
+  - It serves the owner's questions and JARVIS's own work (a step in a task, studying alone).
+- **The skill guide "Web search"** (JARVIS's skills and the Orb's built-in guide): when something needs the web,
+  call `search_the_web`, then answer from the passages and your own understanding, naming the sources briefly.
+  Never start tests or quizzes unless the owner asks for one.
+- The tool finder points "look up", "search for", "find out", "what's the latest" and similar at it.
+- `light_research` stays as it is for "light research" (a saved note, and a test when asked).
+- Speed: the gathered passages arrive as a tool answer at the end of the conversation, so Magnitude only reads
+  them once (Part 1).
+
 ## Delivery
 
-- **Drop 1, FCC 6.15.0:** Parts 0–3 (both apps and switching, speed, auto-recall, live view). Comes first, because the owner feels it on
+- **Drop 1, FCC 6.15.0 + JARVIS 3.12.1:** Parts 0–3 and 6 (both apps and switching, speed, auto-recall, live
+  view, the web search skill). Comes first, because the owner feels it on
   every message.
 - **Drop 2, FCC 6.16.0 + JARVIS 3.13.0:** Parts 4–5 (logins, desktop apps) and Part 2.2 (meaning-based search).
 - Each drop: tests first, the full CI, JARVIS's whole suite, the doctor and the simulator, then the two download
