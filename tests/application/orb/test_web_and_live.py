@@ -220,13 +220,16 @@ def test_a_link_from_the_owner_offers_the_browser_tools() -> None:
 
 def test_the_owners_link_opens_on_his_screen_not_in_the_background() -> None:
     """The real chat on Magnitude: "Open <link> and scroll down" went to web_open (background). The
-    owner: "When I give it links it can open them"."""
+    owner: "When I give it links it can open them". 6.15: the background readers stay offered (the
+    tool list never changes, so nothing is reread); the note says to open his link on his screen,
+    and reading it in the background is refused (the next test)."""
     model = Model()
     jarvis = FakeJarvis([*JARVIS_312, "website_read", "web_click", "web_search"])
     make(model, jarvis).ask("Open https://peps.python.org/pep-0008/ and scroll down")
     offered = {t["function"]["name"] for t in model.requests[0]["tools"]}
     assert "browser_open" in offered
-    assert not offered & {"web_open", "website_read", "web_click"}
+    sent = model.requests[0]["messages"][-1]["content"]
+    assert "The owner sent a link: open it with browser_open, on his screen." in sent
 
 
 def test_reading_the_owners_link_in_the_background_is_turned_round() -> None:

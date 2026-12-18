@@ -73,6 +73,14 @@ SHOWN_TOOLS = (
     "database_read",
 )  # their pictures are the owner's: shown in the chat
 MAX_SHOWN_PICTURES = 4
+# Speed (docs/superpowers/specs/2026-12-18-orb-speed-design.md): the system message never changes
+# and the offered tools stay the same, so Magnitude and LM Studio reuse what they already read.
+# Qwen 3.5 is a hybrid model: a change anywhere in the tool list rereads all after it, the whole
+# chat included. So the kit grows only when the owner's words need a tool (his link, his own
+# browser) or the model loads one; the tool finder's other picks are named in the note.
+KIT_CAP = 40  # a kit this big starts fresh at the next New chat
+NOT_OFFERED = " (not offered yet: load it with load_tools first)"
+NOTE_START = "(Note for JARVIS: "
 # JARVIS 3.12: the owner's own browser is offered only when his words ask for it (his own window first).
 OWNER_BROWSER_TOOL = "browser_open_yours"
 # JARVIS 3.12: the Orb's own tools, never offered to the model, refused if it calls them.
@@ -708,6 +716,12 @@ class OrbBrain:
         self.log: list[dict[str, Any]] = []
         self.memory_note = ""
         self.hint = ""  # this turn's best tools (from JARVIS's tool_finder)
+        # The tool finder's picks behind the hint.
+        self._picks: list[dict[str, Any]] = []
+        # The tools offered, in order. It grows only at the end, and only when needed.
+        self._kit: list[str] = []
+        self._owner_text = ""  # the owner's words this turn (without the note)
+        self._memory_sent = ""  # the memory note last put in a message
         self.tool_index = ""  # every tool name, so the model knows all it has
         self._offered: list[dict[str, Any]] = []
         self._owner_links: list[
@@ -1036,13 +1050,33 @@ class OrbBrain:
             self._resume(text)
         if self._vision_of.get(model) is False:
             self.vision = False  # Magnitude says this model takes no pictures
+        self._owner_text = text
+        # The owner sent a link: his own window's tools come with it, and (JARVIS 3.12) it opens there.
+        # The background readers stay offered (the tool list never changes), but the tool finder
+        # doesn't suggest them now and reading his link with them is refused (_owner_link).
+        on_screen = has_link(text) and bool(self.toolbox.has("browser_open"))
+        self._owner_links = links_in(text) if on_screen else []
+        # His own browser only when he asks for it (one already offered is refused otherwise).
+        mine = () if wants_own_browser(text) else (OWNER_BROWSER_TOOL,)
+        fits = self._fitting_tools(
+            text, skip=[*(BACKGROUND_READERS if on_screen else ()), *mine]
+        )
+        if has_link(text):
+            fits = [*fits, *LINK_TOOLS]
+        offered = self._kit_offered(self._wanted_tools(text, fits, skip=mine))
+        self._offered = offered  # load_tools adds to this list during the turn
+        self.tool_index = self._index()
+        self._tools_tokens = len(json.dumps(offered)) // 3
+        self.hint = self._hint_text()
+        memory_sent = self._memory_sent  # put back if this message is not sent
+        said = f"{self._turn_note(text, '')}\n\n{text}"
         if images and self.vision is not False:
             drop_old_images(self.history)
             self.history.append(
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": text},
+                        {"type": "text", "text": said},
                         *(
                             {"type": "image_url", "image_url": {"url": url}}
                             for url in list(images)[-SCREEN_IMAGES:]
@@ -1051,7 +1085,7 @@ class OrbBrain:
                 }
             )
         else:
-            self.history.append({"role": "user", "content": text})
+            self.history.append({"role": "user", "content": said})
         self._turn = self.history[-1]
         # The owner's own picture (What do you think?) wins over Live view for this whole answer.
         live = not images
@@ -1060,40 +1094,11 @@ class OrbBrain:
         self._learn_context_size(model)
         reply = OrbReply(text="", compacted=False, model=model)
         self._pictures = reply.pictures
-        # The owner sent a link: his own window's tools come with it, and (JARVIS 3.12) it opens there.
-        on_screen = has_link(text) and bool(self.toolbox.has("browser_open"))
-        self._owner_links = links_in(text) if on_screen else []
-        skip = [
-            *(BACKGROUND_READERS if on_screen else ()),
-            *(() if wants_own_browser(text) else (OWNER_BROWSER_TOOL,)),
-        ]
-        fits = self._fitting_tools(text, skip=skip)
-        if has_link(text):
-            fits = [*fits, *LINK_TOOLS]
-        tools = [
-            t
-            for t in self._visible_tools()
-            if str(t.get("name", "")).split("__")[-1] not in skip
-        ]
-        offered = [
-            openai_tool(t)
-            for t in select_tools(
-                tools,
-                text,
-                always=(*ALWAYS_TOOL_PATTERNS, *fits),
-                limit=self.tool_limit,
-            )
-        ]
-        if self.advise_fn is not None:
-            offered.append(ASK_ADVISOR_TOOL)
-        offered.append(LOAD_TOOLS_TOOL)
-        self._offered = offered  # load_tools adds to this list during the turn
-        self.tool_index = self._index(len(offered) - 1)
-        self._tools_tokens = len(json.dumps(offered)) // 3
         loaded = self._context_of.get(model)  # what LM Studio says it loaded
         if loaded and loaded < 2 * self.reply_tokens + self._tools_tokens:
             # e.g. LM Studio loaded the model with its 4096 default: nothing would fit.
             self.history.pop()
+            self._memory_sent = memory_sent  # the retry carries the memory note
             raise RuntimeError(
                 f"Magnitude holds only {loaded} tokens for {model}: too little for "
                 "JARVIS's tools. In Magnitude, set its context to 64K (the model's page, "
@@ -1261,8 +1266,10 @@ class OrbBrain:
     def _fitting_tools(self, text: str, skip: Sequence[str] = ()) -> list[str]:
         """Ask JARVIS's tool_finder which tools fit this message, so a small model uses them
         instead of answering from memory. Empty when JARVIS has no tool_finder. Tools in skip
-        are left out (the owner's link opens on his screen, not in the background)."""
+        are left out (the owner's link opens on his screen, not in the background). The hint
+        is written from these picks once the offered tools are known (_hint_text)."""
         self.hint = ""
+        self._picks = []
         finder = self.toolbox.has("tool_finder")
         if not finder:
             return []
@@ -1279,13 +1286,52 @@ class OrbBrain:
             and f.get("tool")
             and str(f["tool"]).split("__")[-1] not in skip
         ][:3]
-        if not picks:
-            return []
-        self.hint = (
-            "Tools that fit this message (use them instead of answering from memory): "
-            + "; ".join(f"{f['tool']}: {f.get('example', '')}" for f in picks)
-        )
+        self._picks = picks
         return [str(f["tool"]) for f in picks]
+
+    def _wanted_tools(
+        self, text: str, fits: Sequence[str], skip: Sequence[str]
+    ) -> list[str]:
+        """The tools this message adds to the kit. The first message picks as before. Later ones
+        add only what the owner's words need (the window tools for his link, his own browser
+        when he asks for it): any other tool the model loads with load_tools, as the note says."""
+        visible = self._visible_tools()
+        if self._kit:
+            needed = [
+                *(LINK_TOOLS if has_link(text) else ()),
+                *((OWNER_BROWSER_TOOL,) if wants_own_browser(text) else ()),
+            ]
+            by_short = {str(t.get("name", "")).split("__")[-1]: t for t in visible}
+            return [str(by_short[n].get("name", "")) for n in needed if n in by_short]
+        tools = [
+            t for t in visible if str(t.get("name", "")).split("__")[-1] not in skip
+        ]
+        return [
+            str(t.get("name", ""))
+            for t in select_tools(
+                tools,
+                text,
+                always=(*ALWAYS_TOOL_PATTERNS, *fits),
+                limit=self.tool_limit,
+            )
+        ]
+
+    def _hint_text(self) -> str:
+        """The tool finder's picks for this message. A pick that is not offered says to load it
+        first: adding it to the offered tools would make the model reread the whole chat."""
+        if not self._picks:
+            return ""
+        offered = {name.split("__")[-1] for name in self._kit}
+
+        def line(pick: Mapping[str, Any]) -> str:
+            tool = str(pick["tool"])
+            note = "" if tool.split("__")[-1] in offered else NOT_OFFERED
+            return f"{tool}: {pick.get('example', '')}{note}"
+
+        return (
+            "Tools that fit this message (use them instead of answering from memory): "
+            + "; ".join(line(pick) for pick in self._picks)
+        )
 
     def new_conversation(self) -> str:
         """Save the current talk to the vault and start fresh (memory stays)."""
@@ -1297,6 +1343,10 @@ class OrbBrain:
                 self._remember(summary)
             self.history.clear()
             self.log.clear()
+            # The new talk gets the memory note in its first message.
+            self._memory_sent = ""
+            if len(self._kit) > KIT_CAP:
+                self._kit = []
             return saved
 
     def resume(self, topic: str = "") -> str:
@@ -1306,19 +1356,49 @@ class OrbBrain:
 
     # ---------- internals ----------
     def _system_prompt(self) -> str:
-        now = self._clock().strftime("%A %d %B %Y, %H:%M")
-        parts = [self.skills.strip()]
-        if self.tool_index:
-            parts.append(self.tool_index)
-        parts.append(f"Current local time: {now}.")
+        """Only what never changes in a session (the skills and the tool index): the model server
+        then reuses the start of every request. Per-message context rides in _turn_note."""
+        return "\n\n".join(p for p in (self.skills.strip(), self.tool_index) if p)
+
+    def _turn_note(self, text: str, recall: str) -> str:
+        """What JARVIS should know with this message: the time, the tools that fit, the memory
+        from earlier talks (when new), the owner's link, matching notes. It goes in front of the
+        owner's words and is stored exactly as sent, so the next request starts the same."""
+        parts = [self._clock().strftime("%A %d %B %Y, %H:%M") + "."]
         if self.hint:
             parts.append(self.hint)
-        if self.memory_note:
+        if self.memory_note and self.memory_note != self._memory_sent:
             parts.append(
                 "## Memory from earlier conversations (from the Obsidian vault)\n"
                 + self.memory_note
             )
-        return "\n\n".join(parts)
+            self._memory_sent = self.memory_note
+        if self._owner_links:
+            parts.append(
+                "The owner sent a link: open it with browser_open, on his screen."
+            )
+        if recall:
+            parts.append(recall)
+        return NOTE_START + "\n".join(parts) + ")"
+
+    def _kit_offered(self, wanted: Sequence[str]) -> list[dict[str, Any]]:
+        """The tools offered: the kit so far, in its order, then the ones this message adds
+        (_wanted_tools) at the end, so the opening of every request stays the same."""
+        extra = [ADVISOR_TOOL_NAME] if self.advise_fn is not None else []
+        for name in (*wanted, *extra, LOAD_TOOLS_NAME):
+            if name and name not in self._kit:
+                self._kit.append(name)
+        by_name = {str(t.get("name", "")): t for t in self._visible_tools()}
+        offered: list[dict[str, Any]] = []
+        for name in self._kit:
+            if name == LOAD_TOOLS_NAME:
+                offered.append(LOAD_TOOLS_TOOL)
+            elif name == ADVISOR_TOOL_NAME:
+                if self.advise_fn is not None:
+                    offered.append(ASK_ADVISOR_TOOL)
+            elif name in by_name:
+                offered.append(openai_tool(by_name[name]))
+        return offered
 
     def _messages(self) -> list[dict[str, Any]]:
         return [{"role": "system", "content": self._system_prompt()}, *self.history]
@@ -1450,6 +1530,13 @@ class OrbBrain:
                     "NOT RUN: that is the Orb's own tool. What the owner allows comes only from "
                     "the owner."
                 )
+            elif name.split("__")[-1] == OWNER_BROWSER_TOOL and not wants_own_browser(
+                self._owner_text
+            ):
+                result = (
+                    "NOT RUN: the owner didn't ask for his own browser. Open it in your own "
+                    "window with browser_open."
+                )
             elif background_reader(name) and (link := self._owner_link(arguments)):
                 result = (
                     "NOT RUN: the owner sent this link to open on his screen (his rule). Use "
@@ -1504,17 +1591,16 @@ class OrbBrain:
         self._seen.extend((name, url) for url in images)
         return result
 
-    def _index(self, shown: int) -> str:
+    def _index(self) -> str:
         """Every tool's name (cheap: about 5 tokens each). Full descriptions are sent only
-        for the tools that fit this message; load_tools fetches any of the others."""
+        for the tools offered; load_tools fetches any of the others. The same every message."""
         names = sorted(str(t.get("name", "")) for t in self._visible_tools())
         if not names:
             return ""
         return (
             f"## All your tools ({len(names)} in total)\n"
-            f"Full details are attached for the {shown} that fit this message. To use any "
-            "other one, call load_tools with its name first, then call it.\n"
-            + ", ".join(names)
+            "Full details are attached for the tools offered. To use any other one, call "
+            "load_tools with its name first, then call it.\n" + ", ".join(names)
         )
 
     def _load_tools(self, names: Any) -> str:
@@ -1539,6 +1625,8 @@ class OrbBrain:
             if full not in have:
                 self._offered.append(openai_tool(tool))
                 have.add(full)
+            if full not in self._kit:
+                self._kit.append(full)  # it stays offered, at the end, from now on
             added.append(f"{full}: {str(tool.get('description') or '')[:300]}")
         lines = ["Ready to use now:", *added] if added else []
         if missing:

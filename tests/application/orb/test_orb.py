@@ -215,9 +215,10 @@ def test_brain_uses_loaded_model_runs_tools_and_resumes_memory(toolbox):
     assert first["model"] == "qwen3.5-4b"
     offered = [t["function"]["name"] for t in first["tools"]]
     assert "weather_lookup" in offered and "desktop_click" not in offered
-    system = first["messages"][0]["content"]
-    assert "You are JARVIS." in system and "Owner's name is Spawn" in system
-    assert "Friday 27 November 2026" in system
+    assert "You are JARVIS." in first["messages"][0]["content"]
+    # The time and the memory ride in the owner's message (the opening never changes).
+    said = first["messages"][-1]["content"]
+    assert "Owner's name is Spawn" in said and "Friday 27 November 2026" in said
     tool_message = lm.requests[1]["messages"][-1]
     assert tool_message == {
         "role": "tool",
@@ -431,8 +432,8 @@ def test_brain_asks_jarvis_tool_finder_and_offers_those_tools():
     assert ("tool_finder", {"request": "which version are you on"}) in box.calls
     first = lm.requests[0]
     assert "jarvis_status" in [t["function"]["name"] for t in first["tools"]]
-    assert "Tools that fit this message" in first["messages"][0]["content"]
-    assert "jarvis_status()" in first["messages"][0]["content"]
+    said = first["messages"][-1]["content"]
+    assert "Tools that fit this message" in said and "jarvis_status()" in said
 
 
 def test_toolbox_tells_jarvis_it_runs_inside_fcc(tmp_path):
@@ -541,7 +542,10 @@ def test_a_message_with_a_screenshot_shows_it_and_keeps_the_words_later(toolbox)
     brain.resumed = True
     brain.ask("what do you think", images=["data:image/jpeg;base64,U0NSRUVO"])
     sent = lm.requests[0]["messages"][-1]["content"]
-    assert sent[0] == {"type": "text", "text": "what do you think"}
+    assert sent[0]["type"] == "text" and sent[0]["text"].startswith(
+        "(Note for JARVIS: "
+    )
+    assert sent[0]["text"].endswith("\n\nwhat do you think")
     assert sent[1]["image_url"]["url"].endswith("U0NSRUVO")
     brain.ask("and now?", images=["data:image/jpeg;base64,TkVX"])
     second = lm.requests[1]["messages"]
@@ -550,7 +554,7 @@ def test_a_message_with_a_screenshot_shows_it_and_keeps_the_words_later(toolbox)
         for m in second
         if isinstance(m.get("content"), str) and OLD_SCREEN in m["content"]
     ]
-    assert old and old[0]["content"].startswith("what do you think")
+    assert old and old[0]["content"].startswith(sent[0]["text"])  # the words, as sent
     assert brain.log[0]["text"] == "what do you think"
 
 
