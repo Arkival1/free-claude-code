@@ -13,6 +13,28 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.15: faster replies, your notes, both model apps.
+- Faster: the start of every message JARVIS sends stays the same, so Magnitude
+  and LM Studio reuse what they already read instead of reading the whole chat
+  again (in our test Magnitude read a follow-up message in about 1 second
+  instead of 9 to 13). He adds a new tool only when he needs it (that message
+  is read in full once).
+- JARVIS uses your notes by himself: with each message he looks in your
+  Obsidian notes and Database for what matches and answers from it (gear:
+  "Use my notes automatically", on).
+- Magnitude and LM Studio both work: pick a model from either in the gear.
+  Switching frees the other app's memory (gear: "Free the other app's memory
+  when I switch", on).
+- The Orb keeps its own list of JARVIS's tools, so it starts JARVIS even
+  without LM Studio.
+- When JARVIS studies alone with your desktop apps, he sees the screen again
+  after each click or typing (Live view rules: never saved, never from
+  password managers).
+- Web search (with JARVIS 3.12.1): say "look up ..." or "find out ..." and he
+  gathers what the best pages say, with the sources. No test or quiz. Say
+  "save it" and it becomes a note in Obsidian.
+Best with JARVIS 3.12.1 (its own download).
+
 New in 6.14.2: GitHub Copilot is removed from FCC (you asked): it is gone from
 the Providers page, and its add-on library is no longer installed.
 
