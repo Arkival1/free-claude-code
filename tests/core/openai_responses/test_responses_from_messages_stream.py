@@ -22,7 +22,7 @@ from free_claude_code.core.openai_responses import (
     build_responses_messages_request,
 )
 
-_SCOPE = "github_copilot/anthropic_messages"
+_SCOPE = "example_provider/anthropic_messages"
 
 
 def _stream(*, tools: list[JsonObject] | None = None) -> AnthropicToResponsesStream:

@@ -3,17 +3,10 @@
 import json
 import shutil
 import subprocess
-from dataclasses import replace
-from pathlib import Path
-from typing import Literal
 
 import pytest
 
-from free_claude_code.application.reasoning import client_reasoning_policy
 from free_claude_code.cli.launchers.pi import pi_extension_path
-from free_claude_code.core.anthropic.models import MessagesRequest
-from free_claude_code.providers.github_copilot.types import CopilotEgress
-from tests.providers.test_github_copilot_provider import Harness, collect
 
 
 def test_pi_sends_current_conversation_id_only_on_fcc_requests() -> None:
@@ -88,7 +81,7 @@ process.env.FCC_PI_BASE_URL = "http://fcc.invalid";
 process.env.FCC_PI_API_KEY = "test-key";
 globalThis.fetch = async () => new Response(JSON.stringify({
     object: "list",
-    data: [{ id: "github_copilot/gpt-5.6-luna", provider_model_ref: "github_copilot/gpt-5.6-luna" }],
+    data: [{ id: "open_router/gpt-5.6-luna", provider_model_ref: "open_router/gpt-5.6-luna" }],
 }));
 await extension({
     registerProvider() {},
@@ -129,7 +122,7 @@ def test_pi_sends_selected_effort_without_an_exact_budget_or_native_thinking_mod
     None
 ):
     model = {
-        "id": "github_copilot/gpt-5.6-luna",
+        "id": "open_router/gpt-5.6-luna",
         "provider": "free-claude-code",
         "api": "anthropic-messages",
         "reasoning": True,
@@ -157,7 +150,7 @@ def test_pi_preserves_disabled_thinking_and_requests_outside_its_budget_translat
     None
 ):
     model = {
-        "id": "github_copilot/gpt-5.6-luna",
+        "id": "open_router/gpt-5.6-luna",
         "provider": "free-claude-code",
         "api": "anthropic-messages",
         "reasoning": True,
@@ -197,73 +190,6 @@ def test_pi_preserves_disabled_thinking_and_requests_outside_its_budget_translat
         },
     ]
     assert _pi_request_payloads(cases) == [case["payload"] for case in cases]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "egress,adaptive",
-    [
-        (CopilotEgress.CHAT, "optional"),
-        (CopilotEgress.RESPONSES, "optional"),
-        (CopilotEgress.MESSAGES, "required"),
-        (CopilotEgress.MESSAGES, "unsupported"),
-    ],
-)
-async def test_pi_named_effort_reaches_each_copilot_transport(
-    tmp_path: Path,
-    egress: CopilotEgress,
-    adaptive: Literal["optional", "required", "unsupported"],
-) -> None:
-    model_id = "github_copilot/gpt-5.6-luna"
-    payload = _pi_request_payloads(
-        [
-            {
-                "model": {
-                    "id": model_id,
-                    "provider": "free-claude-code",
-                    "api": "anthropic-messages",
-                    "reasoning": True,
-                },
-                "level": "high",
-                "payload": {
-                    "model": model_id,
-                    "messages": [{"role": "user", "content": "hello"}],
-                    "max_tokens": 16384,
-                    "stream": True,
-                    "thinking": {"type": "enabled", "budget_tokens": 8192},
-                },
-            }
-        ]
-    )[0]
-    harness = Harness(tmp_path, egress)
-    advertised_model = harness.runtime.available[0]
-    harness.runtime.available = (
-        replace(
-            advertised_model,
-            messages=replace(advertised_model.messages, adaptive_thinking=adaptive),
-        ),
-    )
-    try:
-        request = MessagesRequest.model_validate(
-            payload | {"model": harness.runtime.name}
-        )
-        await collect(
-            harness.provider.stream_messages(
-                request, reasoning=client_reasoning_policy(request)
-            )
-        )
-        body = json.loads(harness.seen[0].content)
-        if egress is CopilotEgress.CHAT:
-            assert body["reasoning_effort"] == "high"
-        elif egress is CopilotEgress.RESPONSES:
-            assert body["reasoning"]["effort"] == "high"
-        elif adaptive == "required":
-            assert body["thinking"] == {"type": "adaptive"}
-            assert body["output_config"]["effort"] == "high"
-        else:
-            assert body["thinking"] == {"type": "enabled", "budget_tokens": 2048}
-    finally:
-        await harness.close()
 
 
 def test_pi_extension_projects_known_capabilities_and_preserves_unknown_defaults() -> (

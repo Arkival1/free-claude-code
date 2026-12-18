@@ -26,7 +26,7 @@ def test_existing_account_defaults_remain_browser_and_device() -> None:
 
 def test_display_identity_does_not_impersonate_an_email_address() -> None:
     status = ConnectedAccountStatus(
-        provider_id="github_copilot",
+        provider_id="openai",
         state=ConnectedAccountState.CONNECTED,
         connected=True,
         revision=2,
@@ -36,7 +36,7 @@ def test_display_identity_does_not_impersonate_an_email_address() -> None:
     )
 
     assert status.as_dict() == {
-        "provider_id": "github_copilot",
+        "provider_id": "openai",
         "state": "connected",
         "connected": True,
         "revision": 2,

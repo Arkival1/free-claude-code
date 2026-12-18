@@ -369,8 +369,13 @@ def test_admin_api_fetches_bypass_browser_cache():
 
 
 class _FakeConnectedAccount:
-    def __init__(self, provider_id: str = "openai") -> None:
+    def __init__(
+        self, provider_id: str = "openai", *, device_only: bool = False
+    ) -> None:
         self.provider_id = provider_id
+        self.device_only = (
+            device_only  # an account that signs in with a device code only
+        )
         self.connected = False
         self.revision = 0
         self.cancelled = False
@@ -390,7 +395,7 @@ class _FakeConnectedAccount:
             connected=self.connected,
             revision=self.revision,
         )
-        if self.provider_id == "github_copilot":
+        if self.device_only:
             return replace(
                 status,
                 display_identity="octocat" if self.connected else None,
@@ -415,7 +420,7 @@ class _FakeConnectedAccount:
                 else None
             ),
             verification_url=(
-                "https://github.com/login/device"
+                "https://auth.openai.com/device"
                 if mode == ConnectedAccountLoginMode.DEVICE
                 else None
             ),
@@ -473,26 +478,24 @@ def test_admin_connected_account_routes_are_safe_loopback_only_and_uncached(
 
 
 @pytest.mark.parametrize(
-    ("provider_id", "default_mode"),
-    [("openai", "browser"), ("github_copilot", "device")],
+    ("device_only", "default_mode"),
+    [(False, "browser"), (True, "device")],
 )
 @pytest.mark.parametrize("payload", [{}, {"mode": None}])
 def test_admin_login_uses_the_provider_default(
     monkeypatch,
     tmp_path,
-    provider_id,
+    device_only,
     default_mode,
     payload,
 ):
     _set_home(monkeypatch, tmp_path)
-    account = _FakeConnectedAccount(provider_id)
+    account = _FakeConnectedAccount(device_only=device_only)
     client = _local_client(
-        create_test_app(providers={}, connected_accounts={provider_id: account})
+        create_test_app(providers={}, connected_accounts={"openai": account})
     )
 
-    response = client.post(
-        f"/admin/api/providers/{provider_id}/auth/login", json=payload
-    )
+    response = client.post("/admin/api/providers/openai/auth/login", json=payload)
 
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
@@ -500,7 +503,7 @@ def test_admin_login_uses_the_provider_default(
     assert account.started_modes == [ConnectedAccountLoginMode(default_mode)]
     if default_mode == "device":
         assert response.json()["user_code"] == "ABCD-1234"
-        assert response.json()["verification_url"] == "https://github.com/login/device"
+        assert response.json()["verification_url"] == "https://auth.openai.com/device"
         assert "authorization_url" not in response.json()
 
 
@@ -509,13 +512,13 @@ def test_admin_rejects_unsupported_login_modes_before_starting(
     monkeypatch, tmp_path, mode
 ):
     _set_home(monkeypatch, tmp_path)
-    account = _FakeConnectedAccount("github_copilot")
+    account = _FakeConnectedAccount(device_only=True)
     client = _local_client(
-        create_test_app(providers={}, connected_accounts={"github_copilot": account})
+        create_test_app(providers={}, connected_accounts={"openai": account})
     )
 
     response = client.post(
-        "/admin/api/providers/github_copilot/auth/login", json={"mode": mode}
+        "/admin/api/providers/openai/auth/login", json={"mode": mode}
     )
 
     assert response.status_code == 422
@@ -523,39 +526,28 @@ def test_admin_rejects_unsupported_login_modes_before_starting(
     assert account.started_modes == []
 
 
-def test_admin_connected_account_identity_modes_and_disconnect_are_independent(
-    monkeypatch, tmp_path
-):
+def test_admin_device_only_account_identity_modes_and_disconnect(monkeypatch, tmp_path):
     _set_home(monkeypatch, tmp_path)
-    openai = _FakeConnectedAccount()
-    copilot = _FakeConnectedAccount("github_copilot")
-    openai.connected = copilot.connected = True
+    account = _FakeConnectedAccount(device_only=True)
+    account.connected = True
     client = _local_client(
-        create_test_app(
-            providers={},
-            connected_accounts={"openai": openai, "github_copilot": copilot},
-        )
+        create_test_app(providers={}, connected_accounts={"openai": account})
     )
 
-    openai_status = client.get("/admin/api/providers/openai/auth").json()
-    copilot_status = client.get("/admin/api/providers/github_copilot/auth").json()
-    assert openai_status["email"] == "safe@example.com"
-    assert openai_status["supported_login_modes"] == ["browser", "device"]
-    assert copilot_status["display_identity"] == "octocat"
-    assert "email" not in copilot_status
-    assert copilot_status["supported_login_modes"] == ["device"]
-    assert copilot_status["default_login_mode"] == "device"
-    assert "token" not in str(copilot_status).lower()
+    status = client.get("/admin/api/providers/openai/auth").json()
+    assert status["display_identity"] == "octocat"
+    assert "email" not in status
+    assert status["supported_login_modes"] == ["device"]
+    assert status["default_login_mode"] == "device"
+    assert "token" not in str(status).lower()
 
-    cancelled = client.post("/admin/api/providers/github_copilot/auth/cancel")
+    cancelled = client.post("/admin/api/providers/openai/auth/cancel")
     assert cancelled.status_code == 200
-    assert copilot.cancelled is True
-    assert openai.cancelled is False
-    disconnected = client.delete("/admin/api/providers/github_copilot/auth")
+    assert account.cancelled is True
+    disconnected = client.delete("/admin/api/providers/openai/auth")
     assert disconnected.status_code == 200
     assert disconnected.json()["connected"] is False
     assert disconnected.json()["supported_login_modes"] == ["device"]
-    assert client.get("/admin/api/providers/openai/auth").json()["connected"] is True
 
 
 def test_admin_openai_keeps_explicit_device_login(monkeypatch, tmp_path):

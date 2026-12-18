@@ -21,7 +21,6 @@ The LLaMA.cpp icon comes from the upstream llama.cpp repository; its MIT license
 | `featherless-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/featherless-color.svg |
 | `fireworks-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/fireworks-color.svg |
 | `gemini-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/gemini-color.svg |
-| `githubcopilot.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/githubcopilot.svg |
 | `groq.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/groq.svg |
 | `huggingface-color.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/huggingface-color.svg |
 | `kilocode.svg` | https://unpkg.com/@lobehub/icons-static-svg@1.95.0/icons/kilocode.svg |

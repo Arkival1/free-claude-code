@@ -26,7 +26,7 @@ from free_claude_code.core.openai_responses import (
 from free_claude_code.core.reasoning import ReasoningPolicy
 
 _ORIGIN = ReplayOrigin(
-    "github_copilot/anthropic_messages", "messages", "", "", "upstream"
+    "example_provider/anthropic_messages", "messages", "", "", "upstream"
 )
 
 
@@ -156,7 +156,7 @@ def test_carrier_cannot_hide_non_json_numbers_or_excessive_nesting(
     extension: str,
 ) -> None:
     raw = (
-        '{"protocol":"anthropic_messages","replay_scope":"github_copilot/anthropic_messages",'
+        '{"protocol":"anthropic_messages","replay_scope":"example_provider/anthropic_messages",'
         '"source_model":"m","block":{"type":"thinking","thinking":"ok","signature":"sig","extension":'
         + extension
         + "}}"
@@ -185,7 +185,7 @@ def test_encoder_rejects_non_finite_extension_values() -> None:
 
 def test_decoder_rejects_unpaired_surrogate_before_http_serialization() -> None:
     raw = (
-        '{"protocol":"anthropic_messages","replay_scope":"github_copilot/anthropic_messages",'
+        '{"protocol":"anthropic_messages","replay_scope":"example_provider/anthropic_messages",'
         '"source_model":"m","block":{"type":"thinking","thinking":"'
         + chr(92)
         + 'ud800","signature":"sig"}}'

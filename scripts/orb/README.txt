@@ -13,6 +13,9 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.14.2: GitHub Copilot is removed from FCC (you asked): it is gone from
+the Providers page, and its add-on library is no longer installed.
+
 New in 6.14.1: when Magnitude is short of memory, the Orb says so plainly
 (how much the model needs and how much is free) and what to close: LM Studio
 if it's open (a model loaded there holds memory too), and big programs.

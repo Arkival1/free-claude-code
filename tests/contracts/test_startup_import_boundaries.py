@@ -11,11 +11,11 @@ import pytest
     [
         (
             "free_claude_code.cli.desktop",
-            ("uvicorn", "fastapi", "openai", "copilot", "tiktoken"),
+            ("uvicorn", "fastapi", "openai", "tiktoken"),
         ),
         (
             "free_claude_code.runtime.bootstrap",
-            ("openai", "copilot", "tiktoken", "telegram", "discord"),
+            ("openai", "tiktoken", "telegram", "discord"),
         ),
     ],
 )

@@ -1,7 +1,7 @@
 """AI helpers: other AIs JARVIS may ask for advice, with no say-so needed each time.
 
 A helper is either a model FCC already serves (any provider plugged into FCC: Groq,
-Gemini, OpenRouter, GitHub Copilot...) or a direct OpenAI-style API with its own key
+Gemini, OpenRouter...) or a direct OpenAI-style API with its own key
 (GitHub Models, or any OpenAI-compatible API found on GitHub). Every helper is
 advice-only: it gets JARVIS's question and can look up JARVIS's tool list, nothing
 else. Questions that look like they carry private details are stopped. Keys stay in

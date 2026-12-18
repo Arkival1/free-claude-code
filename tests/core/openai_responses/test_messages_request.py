@@ -19,7 +19,7 @@ from free_claude_code.core.openai_responses import (
     build_responses_messages_request,
 )
 
-_SCOPE = "github_copilot/anthropic_messages"
+_SCOPE = "example_provider/anthropic_messages"
 _FUNCTION: JsonObject = {
     "type": "function",
     "name": "lookup",
