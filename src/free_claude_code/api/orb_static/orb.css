@@ -72,8 +72,11 @@ html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 
 #actToggle { background: rgba(4,20,34,.9); color: var(--glow); border: 1px solid color-mix(in srgb, var(--glow) 40%, transparent);
   border-radius: 14px; padding: 5px 11px; cursor: pointer; font-size: 13px; }
 #pilot, #away { margin-top: 6px; }
-#pilot .pilotButtons { display: flex; gap: 6px; flex: none; }
-#asideList { margin-top: 6px; display: grid; gap: 4px; font-size: 12px; color: #cfefff; }
+/* Long names and titles never widen the panel: the buttons drop below the name, titles end in "…". */
+#pilot { grid-template-columns: minmax(0, 1fr); }
+#pilot .head { flex-wrap: wrap; }
+#pilot .pilotButtons { display: flex; gap: 6px; flex: none; margin-left: auto; }
+#asideList { margin-top: 6px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 12px; color: #cfefff; }
 #asideList .asideRow { display: flex; gap: 6px; align-items: center; }
 #asideList .asideRow span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pilot .head button, #away .head button, #asideList button { background: rgba(4,20,34,.9); color: #cfefff; border: 1px solid rgba(63,208,255,.3);
