@@ -723,17 +723,52 @@
   }
   pollActivity();
 
-  // ---------- autopilot: works on workflows and studies by itself ----------
+  // ---------- JARVIS studies on his own: works on workflows and studies by itself ----------
   const PILOT_WORD = { working: "working", idle: "resting", waiting: "waiting", paused: "paused", starting: "starting" };
   let pilotPaused = false;
-  async function pollPilot() {
+  let pilotItem = "";   // what he was on when paused: Cancel sets it aside
+  // Set aside (kept until the owner says): Carry on or Delete (it asks first).
+  function paintAside(items) {
+    const box = $("asideList");
+    box.hidden = !items.length;
+    const key = JSON.stringify(items);
+    if (box.dataset.key === key) return;   // unchanged: leave the buttons as they are
+    box.dataset.key = key;
+    box.replaceChildren();
+    if (!items.length) return;
+    const head = document.createElement("div");
+    head.textContent = "Set aside (kept until you say):";
+    box.append(head);
+    for (const it of items) {
+      const row = document.createElement("div"); row.className = "asideRow";
+      const name = document.createElement("span");
+      name.textContent = it.stage ? `${it.title} · ${it.stage}` : it.title;
+      name.title = name.textContent;
+      const more = document.createElement("button"); more.type = "button"; more.textContent = "Carry on";
+      more.onclick = () => asideDo("carry_on", it.run_id);
+      const del = document.createElement("button"); del.type = "button"; del.textContent = "Delete";
+      del.onclick = () => {
+        if (confirm(`Delete ${it.title} and the notes he made for it? It goes to the Recycle Bin.`)) asideDo("delete", it.run_id);
+      };
+      row.append(name, more, del);
+      box.append(row);
+    }
+  }
+  async function asideDo(what, runId) {
+    try { await api(`/orb/api/autopilot/${what}`, { run_id: runId }); await showPilot(); }
+    catch (err) { $("pilotWhat").textContent = err.message; }
+  }
+  async function showPilot() {
     try {
       const p = await api("/orb/api/autopilot");
       pilotPaused = p.paused;
       $("pilot").className = "task pilot " + p.state;
-      $("pilotState").textContent = `Autopilot: ${PILOT_WORD[p.state] || p.state}`;
+      $("pilotState").textContent = `JARVIS studies on his own: ${PILOT_WORD[p.state] || p.state}`;
       $("pilotPause").textContent = p.paused ? "Resume" : "Pause";
       const c = p.current || {};
+      pilotItem = p.paused && c.run_id ? c.run_id : "";
+      $("pilotCancel").hidden = !pilotItem;
+      paintAside(p.set_aside || []);
       let what = "";
       if (p.state === "working" && c.title) {
         what = `${c.kind === "study" ? "Studying" : "Working on"} ${c.workflow || ""}: ${c.title} · ${c.stage || ""}`;
@@ -751,9 +786,10 @@
         $("plugged").checked = !!s.plugged_in_only; $("useApps").checked = s.use_apps !== false; $("idleMin").value = s.idle_minutes ?? 5; $("studyHours").value = s.study_hours || "";
       }
     } catch { /* FCC restarting */ }
-    setTimeout(pollPilot, 4000);
   }
-  $("pilotPause").onclick = () => api("/orb/api/autopilot/pause", { paused: !pilotPaused }).then(pollPilot).catch(() => {});
+  async function pollPilot() { await showPilot(); setTimeout(pollPilot, 4000); }   // one loop only
+  $("pilotPause").onclick = () => api("/orb/api/autopilot/pause", { paused: !pilotPaused }).then(showPilot).catch(() => {});
+  $("pilotCancel").onclick = () => { if (pilotItem) asideDo("set_aside", pilotItem); };
   $("awayOk").onclick = () => api("/orb/api/autopilot/summary/dismiss", {}).then(() => { $("away").hidden = true; }).catch(() => {});
   const savePilot = () => api("/orb/api/autopilot", {
     enabled: $("pilotOn").checked, study: $("studyOn").checked, keep_going_while_used: $("keepGoing").checked,

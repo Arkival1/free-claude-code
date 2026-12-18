@@ -19,8 +19,9 @@
   <section id="activity" aria-label="What JARVIS is doing">
     <button id="actToggle" type="button">Activity</button>
     <div id="pilot" class="task pilot" aria-live="polite">
-      <div class="head"><b id="pilotState">Autopilot</b><button id="pilotPause" type="button">Pause</button></div>
+      <div class="head"><b id="pilotState">JARVIS studies on his own</b><span class="pilotButtons"><button id="pilotPause" type="button">Pause</button><button id="pilotCancel" type="button" hidden title="Set what he was on aside: kept as it is, and not continued until you say">Cancel</button></span></div>
       <div id="pilotWhat" class="step"></div>
+      <div id="asideList" hidden></div>
     </div>
     <div id="away" class="task away" hidden>
       <div class="head"><b>While you were away</b><button id="awayOk" type="button">Got it</button></div>
@@ -112,7 +113,7 @@
       <div id="addonList"></div>
     </fieldset>
     <fieldset id="pilotSettings">
-      <legend>Autopilot</legend>
+      <legend>JARVIS studies on his own</legend>
       <label class="check"><input id="pilotOn" type="checkbox" checked> Work on workflows by itself
         <small>Workflows you start run stage by stage to the end, with no stops.</small></label>
       <label class="check"><input id="studyOn" type="checkbox" checked> Study on its own (Study Corner)</label>

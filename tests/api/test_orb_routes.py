@@ -767,6 +767,19 @@ def test_web_switches_are_kept_for_the_next_start():
     assert saved.live_view is False and saved.owner_browser is False
 
 
+def test_the_orb_page_says_jarvis_studies_on_his_own():
+    """The owner: "rename it to jarvis studies on his own" (it was "Autopilot", which he took for
+    the video transcribing)."""
+    static = Path(__file__).resolve().parents[2] / "src/free_claude_code/api/orb_static"
+    page = (static / "orb.html").read_text(encoding="utf-8")
+    script = (static / "orb.js").read_text(encoding="utf-8")
+    assert "Autopilot" not in page and "Autopilot" not in script
+    assert '<b id="pilotState">JARVIS studies on his own</b>' in page
+    assert "<legend>JARVIS studies on his own</legend>" in page
+    assert "JARVIS studies on his own: " in script
+    assert "It goes to the Recycle Bin." in script  # Delete asks first
+
+
 def test_every_element_the_orb_script_uses_is_on_the_page():
     import re
 
@@ -777,7 +790,14 @@ def test_every_element_the_orb_script_uses_is_on_the_page():
     made = set(re.findall(r'id="([A-Za-z0-9_-]+)"', page)) | set(
         re.findall(r'\.id = "([A-Za-z0-9_-]+)"', script)
     )
-    assert {"liveView", "ownerBrowser", "liveDot", "autoRecall"} <= used
+    assert {
+        "liveView",
+        "ownerBrowser",
+        "liveDot",
+        "autoRecall",
+        "pilotCancel",
+        "asideList",
+    } <= used
     assert used <= made, sorted(used - made)
 
 
