@@ -10,16 +10,32 @@ then send me the downloads. Make sure jarvis can see my screen live when he uses
 details that I give him." Earlier: "make everything proper desktop apps", "send them to me: fcc and the custom
 file desktop app for jarvis", "everything ... can be run locally", "Mag on Mag".
 
-## Part 0 — Magnitude only, no LM Studio needed ("what about mag not lm")
+## Part 0 — Magnitude and LM Studio, both fully, switch any time
 
-- Today the Orb finds JARVIS and other tool servers only through LM Studio's `mcp.json`
-  (`~/.lmstudio/mcp.json`), and "Add from link" writes there.
-- The Orb gets its own list, `~/.fcc/mcp.json`. On first start it is copied from LM Studio's file if there is
-  one, and it is used even when LM Studio is gone. "Add from link" writes to the Orb's list, and to LM Studio's
-  too while LM Studio is installed.
-- JARVIS's Set up and the JARVIS app add JARVIS to the Orb's list as well. A laptop with only Magnitude works.
-- Nothing else in the plan needs LM Studio. Speed is tuned on Magnitude; meaning-search runs inside JARVIS; the
-  desktop apps start FCC on the Magnitude pick.
+The owner: "what about mag not lm", then "make them both: I can use Mag and LM both if I want to and they both
+work if I switch to another".
+
+- **Both stay first-class.** The Orb's Model list shows both apps' models (as since 6.13). The pick is saved, and
+  JARVIS's own jobs follow it. Speed, notes search (RAG) and the desktop apps work the same on either.
+- **The Orb's own tool-server list.**
+  - Today the Orb finds JARVIS only through LM Studio's `mcp.json`. It gets its own list, `~/.fcc/mcp.json`,
+    filled from LM Studio's file when there is one and used when LM Studio is gone.
+  - "Add from link" writes to both while LM Studio is installed.
+  - JARVIS's Set up and the JARVIS app add JARVIS to it.
+  - LM Studio can be closed or uninstalled and the Orb still has JARVIS. With LM Studio installed, nothing
+    changes for it.
+- **Switching frees the other app's memory.** On a 16 GB laptop two big models don't fit (the owner hit
+  Magnitude's "not enough system memory"). When the owner picks a model from one app in the Orb:
+  - picking Magnitude unloads LM Studio's models (`lms unload --all`);
+  - picking LM Studio stops Magnitude's model (`magnitude models stop`).
+
+  A settings switch, "Free the other app's memory when I switch", is on by default.
+  The autopilot and JARVIS's jobs never load the other app's model: they follow the pick.
+- **Magnitude's speed-up drafter.**
+  - The doctor's Magnitude check reports whether the picked model has a drafter (speculative decoding) and how
+    to turn on the one Magnitude chose: `magnitude models drafter <model> auto`, or in Magnitude's app.
+  - The JARVIS app gets a button for it.
+  - Nothing is changed without the owner pressing it.
 
 ## Part 1 — Faster replies (approved; see the speed design)
 
@@ -105,7 +121,7 @@ owner gives him. The design keeps the password away from the model, the chat and
 
 ## Delivery
 
-- **Drop 1, FCC 6.15.0:** Parts 0–3 (Magnitude only, speed, auto-recall, live view). Comes first, because the owner feels it on
+- **Drop 1, FCC 6.15.0:** Parts 0–3 (both apps and switching, speed, auto-recall, live view). Comes first, because the owner feels it on
   every message.
 - **Drop 2, FCC 6.16.0 + JARVIS 3.13.0:** Parts 4–5 (logins, desktop apps) and Part 2.2 (meaning-based search).
 - Each drop: tests first, the full CI, JARVIS's whole suite, the doctor and the simulator, then the two download
