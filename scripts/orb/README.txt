@@ -13,6 +13,16 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.15.1: "Autopilot" is now called "JARVIS studies on his own".
+- Pause it while he is in the middle of something and a Cancel button sits
+  next to Resume. Cancel sets that study or project aside: his notes and how
+  far he got are kept, and he never goes back to it by himself.
+- The set-aside list under the bar has Carry on (he continues from where he
+  stopped) and Delete (it asks first, then that topic's own notes go to the
+  Recycle Bin). You can also say "carry on with ..." or "delete ..." in the
+  chat; he only deletes on your word.
+Needs JARVIS 3.12.2 (its own download).
+
 New in 6.15: faster replies, your notes, both model apps.
 - Faster: the start of every message JARVIS sends stays the same, so Magnitude
   and LM Studio reuse what they already read instead of reading the whole chat
