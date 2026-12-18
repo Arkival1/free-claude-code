@@ -122,17 +122,24 @@ owner gives him. The design keeps the password away from the model, the chat and
 ## Part 6 — A "web search" skill: gather and answer, nothing else
 
 The owner: "add a skill called web search, it just gathers info for me or itself, no test no quiz, it just uses
-the context and its understanding".
+the context and its understanding", then "make sure he can save notes when on web search".
 
-- **JARVIS's new tool `search_the_web(question, depth)`** (`depth`: quick, normal or deep):
+- **JARVIS's new tool `search_the_web(question, depth, save_note)`** (`depth`: quick, normal or deep):
   - It makes 1–3 searches and reads the best pages in the background (light research's engine, nothing on the
     owner's screen).
   - It returns the useful passages with their sources.
-  - **No Obsidian note, no self-check, no test, no quiz**, ever.
+  - **No self-check, no test, no quiz**, ever.
   - It serves the owner's questions and JARVIS's own work (a step in a task, studying alone).
+- **Notes, when wanted** (the owner: "make sure he can save notes when on web search"):
+  - With `save_note=true` it also saves a short Obsidian note (`Knowledge/`, with sources and the date) that
+    memory search and auto-recall find later.
+  - JARVIS saves one when the owner asks ("save that", "keep a note"), or when he judges it worth keeping for
+    his own work.
+  - "Save that" right after a search also works without searching again: `search_the_web_save()` saves the last
+    search's findings.
 - **The skill guide "Web search"** (JARVIS's skills and the Orb's built-in guide): when something needs the web,
   call `search_the_web`, then answer from the passages and your own understanding, naming the sources briefly.
-  Never start tests or quizzes unless the owner asks for one.
+  Save a note when asked or when it's worth keeping. Never start tests or quizzes unless the owner asks for one.
 - The tool finder points "look up", "search for", "find out", "what's the latest" and similar at it.
 - `light_research` stays as it is for "light research" (a saved note, and a test when asked).
 - Speed: the gathered passages arrive as a tool answer at the end of the conversation, so Magnitude only reads
