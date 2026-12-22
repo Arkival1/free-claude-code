@@ -115,6 +115,7 @@ def test_his_own_photo_is_not_given_as_the_screen():
     brain.ask("show me my recipes")
     (words,) = _picture_words(lm.requests[1])
     assert words.startswith("Here is the owner's own picture from database_search")
+    assert "He sees it in the chat too" in words
     assert "click" not in words and "screen" not in words.replace("the screen", "", 1)
     brain.ask("what is on my screen?")
     (words,) = _picture_words(lm.requests[-1])

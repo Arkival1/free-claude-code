@@ -689,8 +689,8 @@ OLD_SCREEN = (
 )
 # His own photos and screenshots from the Database are something to look at, not the screen to click on.
 HIS_PICTURE_TEXT = (
-    "Here is the owner's own picture from {tools}, not the screen. Use what it shows, "
-    "with its labels, to answer him."
+    "Here is the owner's own picture from {tools}, not the screen. He sees it in the chat too. "
+    "Use what it shows, with its labels, to answer him."
 )
 OLD_PICTURE = (
     "(One of the owner's own pictures was here. database_search shows it again.)"
