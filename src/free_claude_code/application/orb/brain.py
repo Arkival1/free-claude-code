@@ -140,7 +140,7 @@ LIVE_TEXT = (
     "Here is the screen from the live view: the owner's screen right now. Use it to see what is "
     "happening; do not describe it unless asked."
 )
-# The owner sent a link: JARVIS's own-window tools are offered with it.
+# The owner sent a link, or named a website ("go on ig"): JARVIS's own-window tools are offered with it.
 LINK_TOOLS = (
     "browser_open",
     "browser_look",
@@ -1675,10 +1675,15 @@ class OrbBrain:
         ]
 
     def _uses_window(self, text: str) -> bool:
-        """His own window's tools are needed: for the owner's link, or for a website the owner now
-        lets him use (in the owner's own browser he works with the mouse, so nothing is added there)."""
+        """His own window's tools are needed: for the owner's link, for a website he names ("go on ig":
+        JARVIS's finder is sure of it), or for one the owner now lets him use (in the owner's own
+        browser he works with the mouse, so nothing is added there)."""
+        named = any(
+            pick.get("sure") and str(pick["tool"]).split("__")[-1] in LINK_TOOLS
+            for pick in self._picks
+        )
         his = any(name.endswith(OWNER_BROWSER_TOOL) for name in self._kit)
-        return has_link(text) or (bool(self.sites.said.chat) and not his)
+        return has_link(text) or named or (bool(self.sites.said.chat) and not his)
 
     def _hint_text(self, with_notes: bool = False) -> str:
         """The tool finder's picks for this message. A pick that is not offered says to load it

@@ -135,6 +135,54 @@ def test_a_link_then_his_own_browser_add_their_tools_at_the_end() -> None:
     assert three == [*two, "browser_open_yours"]
 
 
+class SureFinder(Finder):
+    """JARVIS 3.14: "go on ig" goes to his own window, and the finder is sure of it."""
+
+    def call_rich(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> tuple[str, list[str]]:
+        asked = str(arguments.get("request", ""))
+        if name == "tool_finder" and " ig" in asked:
+            pick = {
+                "tool": "browser_look" if "like" in asked else "browser_open",
+                "example": 'browser_open(address_or_search="instagram.com")',
+                "sure": "maybe" not in asked,
+            }
+            return json.dumps({"found": [pick]}), []
+        return super().call_rich(name, arguments)
+
+
+@pytest.mark.parametrize("said", ["go on ig and find lamps", "like that post on ig"])
+def test_a_website_he_names_brings_the_window_tools_at_once(said: str) -> None:
+    """He says "go on ig", not https://www.instagram.com/: no hunting for tools."""
+    model = Model()
+    brain = brain_with(model, SureFinder(TOOLS), Clock())
+    brain.ask("make a godot project")
+    brain.ask(said)
+    one, two = (names(r) for r in model.requests)
+    assert "browser_open" not in one
+    assert two == [*one, *LINK_TOOLS]
+    note = last_user_text(model.requests[-1])
+    assert 'browser_open(address_or_search="instagram.com")' in note
+    assert "not offered yet" not in note
+
+
+def test_a_website_named_in_the_first_message_brings_them_too() -> None:
+    model = Model()
+    brain_with(model, SureFinder(TOOLS), Clock()).ask("go on ig and find lamps")
+    assert set(LINK_TOOLS) <= set(names(model.requests[0]))
+
+
+def test_a_pick_he_is_not_sure_of_is_only_named() -> None:
+    model = Model()
+    brain = brain_with(model, SureFinder(TOOLS), Clock())
+    brain.ask("make a godot project")
+    brain.ask("maybe go on ig")
+    one, two = (names(r) for r in model.requests)
+    assert two == one  # nothing is read again for a guess
+    assert "not offered yet" in last_user_text(model.requests[-1])
+
+
 def test_a_loaded_tool_stays_offered_at_the_end() -> None:
     model = Model(
         [call("load_tools", {"names": ["godot_check"]}), {"content": "Ready."}]
