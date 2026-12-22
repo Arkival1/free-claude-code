@@ -884,7 +884,7 @@
   };
   loadResearchSettings();
 
-  // ---------- Add from link: tools and knowledge (nothing installs until the owner presses Install) ----------
+  // ---------- Add from link: tools and skills wait for the owner's Install; guides and datasets need not ----------
   const mk = (tag, text, cls) => el(tag, cls, text);   // text first, class second
   const KINDS = { mcp: "Tools (MCP server)", knowledge: "Knowledge archive", skills: "Skill pack", dataset: "Dataset",
     program: "Program (saved, not run)", remote_mcp: "Remote tools (MCP server)" };

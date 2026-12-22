@@ -17,7 +17,8 @@ New in 6.16: JARVIS uses the skills you give him.
 - A skill is a small text with your steps for a job. You add them in the new
   JARVIS Custom Files app (it comes with JARVIS 3.13, its own download). In the
   Orb, just ask: JARVIS picks the right skill from what you say, reads your
-  steps and does them.
+  steps and does them. Under his answer you see which one it was ("Used: your
+  skill shop-report").
 - A skill from GitHub: press the gear, paste the address under "Add from link"
   and press Install. It goes in your own Skills folder, beside the ones you
   made. One you already have is never changed, and programs are left out. For
