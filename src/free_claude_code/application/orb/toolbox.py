@@ -58,6 +58,14 @@ _STOP = frozenset(
         "her",
         "its",
         "our",
+        # a greeting asks for no tool ("Stop a workflow for good")
+        "good",
+        "hello",
+        "hey",
+        "thanks",
+        "thank",
+        "sir",
+        "jarvis",
     ]
 )
 

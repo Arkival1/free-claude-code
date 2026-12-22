@@ -334,7 +334,7 @@ async def orb_chat(payload: OrbChatPayload, request: Request) -> dict[str, objec
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {
         "reply": reply.text,
-        "tools_used": reply.tools_used,
+        "tools_used": reply.used,
         "compacted": reply.compacted,
         "model": reply.model,
         "thinking": reply.thinking[-4000:],

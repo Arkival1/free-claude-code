@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 import httpx
 
@@ -97,6 +97,13 @@ RECALL_USE = (
     "answer the owner, answer from them and name the note."
 )
 _RECALL_SNIPPET = 260
+STEP_TOOLS = 8  # tools the steps of one of his skills may add to the offered ones
+_TOOL_NAME = re.compile(r"[a-z]+(?:_[a-z0-9]+)+")
+_FIRST_STEP = re.compile(r"^[ \t]*(?:\d+[.)]|[-*])[ \t]+(.+)$", re.MULTILINE)
+STEPS_SKIPPED = (
+    "(Note for JARVIS: you have not done his steps yet. Call {tool} now, then the next step. "
+    "If he only asked about the skill, give the same answer again.)"
+)
 _TALK_WORDS = frozenset(
     {*(w for p in RECALL_SKIP for w in p.split()), "jarvis", "sir", "hey", "please"}
     | {"very", "much", "so", "cheers", "cool", "great", "nice", "good"}
@@ -300,6 +307,12 @@ class OrbReply:
     pictures: list[str] = field(
         default_factory=list
     )  # screenshots from the owner's Database, shown in the chat
+    skill: str = ""  # the owner's own skill whose steps came with this message
+
+    @property
+    def used(self) -> list[str]:
+        """What the chat shows under the answer: his skill, then the tools."""
+        return [*([f"your skill {self.skill}"] if self.skill else []), *self.tools_used]
 
 
 SUMMARY_CHUNK = 24_000  # characters of old talk the model summarises in one go
@@ -643,6 +656,7 @@ def clean_reply(text: str) -> str:
         text = text.split("</think>", 1)[1]
     if "<think>" in text.lower():  # cut off while still thinking: no answer yet
         text = text[: text.lower().index("<think>")]
+    text = _TEXT_CALL.sub("", text)  # a tool call written as text is no answer
     return drop_repeats(text.strip())
 
 
@@ -673,6 +687,18 @@ LOOK_TEXT = (
 OLD_SCREEN = (
     "(An older screenshot was here. Take a new one if you need to see the screen.)"
 )
+# His own photos and screenshots from the Database are something to look at, not the screen to click on.
+HIS_PICTURE_TEXT = (
+    "Here is the owner's own picture from {tools}, not the screen. Use what it shows, "
+    "with its labels, to answer him."
+)
+OLD_PICTURE = (
+    "(One of the owner's own pictures was here. database_search shows it again.)"
+)
+_PICTURE_NOTES = {
+    "Here is the screen from": OLD_SCREEN,
+    "Here is the owner's own picture from": OLD_PICTURE,
+}
 _VISION_WORDS = ("image", "vision", "multimodal", "image_url")
 
 
@@ -704,12 +730,16 @@ def live_message(frame: str) -> dict[str, Any]:
 
 
 def screen_message(seen: Sequence[tuple[str, str]]) -> dict[str, Any]:
-    """A user turn carrying the newest screenshots, words first (that helps aim)."""
+    """A user turn carrying the newest screenshots, words first (that helps aim), or his own pictures."""
     tools = ", ".join(dict.fromkeys(name for name, _ in seen))
+    his = all(name.endswith(SHOWN_TOOLS) for name, _ in seen)
     return {
         "role": "user",
         "content": [
-            {"type": "text", "text": LOOK_TEXT.format(tools=tools)},
+            {
+                "type": "text",
+                "text": (HIS_PICTURE_TEXT if his else LOOK_TEXT).format(tools=tools),
+            },
             *(
                 {"type": "image_url", "image_url": {"url": url}}
                 for _, url in seen[-SCREEN_IMAGES:]
@@ -734,8 +764,17 @@ def drop_old_images(messages: list[dict[str, Any]]) -> None:
                 for p in message["content"]
                 if isinstance(p, dict) and p.get("type") == "text"
             ]
-            own = [w for w in words if not w.startswith("Here is the screen from")]
-            message["content"] = "\n".join([*own, OLD_SCREEN]) if own else OLD_SCREEN
+            own = [w for w in words if not w.startswith(tuple(_PICTURE_NOTES))]
+            note = next(
+                (
+                    note
+                    for w in words
+                    for start, note in _PICTURE_NOTES.items()
+                    if w.startswith(start)
+                ),
+                OLD_SCREEN,
+            )
+            message["content"] = "\n".join([*own, note])
 
 
 def has_images(messages: Sequence[Mapping[str, Any]]) -> bool:
@@ -781,16 +820,55 @@ def recall_hits(answer: str) -> list[tuple[str, str, str]]:
         if not isinstance(hit, dict):
             continue
         title = str(hit.get("title") or hit.get("file") or "")
-        text = str(hit.get("text") or hit.get("snippet") or "")
+        text = _labelled(hit) or str(hit.get("text") or hit.get("snippet") or "")
         if title and text:
             out.append((str(hit.get("file") or title), title, text))
     return out
+
+
+def _labelled(hit: Mapping[str, Any]) -> str:
+    """What the owner wrote on a Database file (JARVIS 3.13), in front of what is in it: often his words are
+    only there. A picture is seen only when JARVIS shows it."""
+    labels = ", ".join(str(label) for label in hit.get("labels") or [])
+    about = str(hit.get("about") or "")
+    if not labels and not about:
+        return ""
+    text = ": ".join(p for p in (f"labelled {labels}" if labels else "", about) if p)
+    snippet = str(hit.get("snippet") or "")
+    inside = bool(snippet) and not snippet.startswith("(found by")
+    if inside:
+        text = f"{text.rstrip('.')}. {snippet}"
+    if hit.get("kind") == "screenshot":
+        text += " (a picture: call database_search to show it to him)"
+    elif not inside:
+        text += f' (read it with database_read(file="{hit.get("file", "")}"))'
+    return text
+
+
+def message_words(message: Mapping[str, Any]) -> str:
+    """The words of a message (one with a picture has them in a part of its own)."""
+    content = message.get("content")
+    if isinstance(content, list):
+        return " ".join(
+            str(p.get("text", ""))
+            for p in content
+            if isinstance(p, dict) and p.get("type") == "text"
+        )
+    return str(content or "")
 
 
 def one_line(text: str, limit: int) -> str:
     """A note's text on one line (its own line breaks can't pass for the owner's words), cut."""
     flat = " ".join(text.split())
     return flat if len(flat) <= limit else flat[: limit - 1].rstrip() + "…"
+
+
+class HisSteps(NamedTuple):
+    """The owner's own steps that come with his message (JARVIS 3.13)."""
+
+    note: str = ""  # for the message
+    tools: tuple[str, ...] = ()  # the tools they name, in their order
+    first: str = ""  # the tool the first step needs
 
 
 class OrbBrain:
@@ -839,6 +917,7 @@ class OrbBrain:
         )
         # The tool finder's picks behind the hint.
         self._picks: list[dict[str, Any]] = []
+        self._skill = ""  # his own skill whose steps came with this message
         # The tools offered, in order. It grows only at the end, and only when needed.
         self._kit: list[str] = []
         self._owner_text = ""  # the owner's words this turn (without the note)
@@ -1186,14 +1265,18 @@ class OrbBrain:
         )
         if has_link(text):
             fits = [*fits, *LINK_TOOLS]
-        offered = self._kit_offered(self._wanted_tools(text, fits, skip=mine))
+        steps = self._his_steps(skip=mine)
+        offered = self._kit_offered(
+            [*self._wanted_tools(text, fits, skip=mine), *steps.tools]
+        )
         self._offered = offered  # load_tools adds to this list during the turn
         self.tool_index = self._index()
         self._tools_tokens = len(json.dumps(offered)) // 3
         recall = self._recall(text)
-        self.hint = self._hint_text(with_notes=bool(recall))
+        # His own steps say what to do: no other picks beside them.
+        self.hint = "" if steps.note else self._hint_text(with_notes=bool(recall))
         memory_sent = self._memory_sent  # put back if this message is not sent
-        said = f"{self._turn_note(text, recall)}\n\n{text}"
+        said = f"{self._turn_note(recall, steps.note)}\n\n{text}"
         if images and self.vision is not False:
             drop_old_images(self.history)
             self.history.append(
@@ -1216,7 +1299,7 @@ class OrbBrain:
         if live:
             self._live_look(force=not has_images(self.history))
         self._learn_context_size(model)
-        reply = OrbReply(text="", compacted=False, model=model)
+        reply = OrbReply(text="", compacted=False, model=model, skill=self._skill)
         self._pictures = reply.pictures
         loaded = self._context_of.get(model)  # what LM Studio says it loaded
         if loaded and loaded < 2 * self.reply_tokens + self._tools_tokens:
@@ -1254,9 +1337,10 @@ class OrbBrain:
             "searches": 0,
         }
         closing = STOP_LOOPING
+        reminded = False
         for _ in range(self.effort.get("rounds", MAX_TOOL_ROUNDS)):
             if self._stop.is_set():
-                used = ", ".join(dict.fromkeys(reply.tools_used))
+                used = ", ".join(dict.fromkeys(reply.used))
                 reply.text = "Stopped, sir." + (
                     f" (I had used: {used}.)" if used else ""
                 )
@@ -1277,6 +1361,17 @@ class OrbBrain:
                     message = {**message, "content": ""}
             if not calls:
                 reply.text = clean_reply(message.get("content") or "")
+                if steps.first and not reply.tools_used and not reminded:
+                    reminded = (
+                        True  # his steps need a tool, and he used none: once more
+                    )
+                    reminder = STEPS_SKIPPED.format(tool=steps.first)
+                    self.history += [
+                        {"role": "assistant", "content": reply.text or "Yes, sir."},
+                        {"role": "user", "content": reminder},
+                    ]
+                    reply.text = ""
+                    continue
                 break
             self.history.append(
                 {
@@ -1336,6 +1431,15 @@ class OrbBrain:
             nudge = {"role": "user", "content": closing}
             final = self._complete([*self._messages(), nudge], [])
             reply.text = clean_reply(final.get("content") or "")
+            if not reply.text and (
+                final.get("tool_calls")
+                or _TEXT_CALL.search(str(final.get("content") or ""))
+            ):  # it still wanted to do something: that is not "Done."
+                used = ", ".join(dict.fromkeys(reply.used))
+                reply.text = "I could not finish that, sir. " + (
+                    f"I had used: {used}. " if used else ""
+                )
+                reply.text += "Ask me again, or in other words."
         self.progress = {}
         if not reply.text:
             reply.text = "Done." if reply.tools_used else "I have no answer for that."
@@ -1344,7 +1448,7 @@ class OrbBrain:
             {
                 "who": "jarvis",
                 "text": reply.text,
-                "tools": list(reply.tools_used),
+                "tools": reply.used,
                 "thinking": reply.thinking[-4000:],
             }
         )
@@ -1412,6 +1516,52 @@ class OrbBrain:
         ][:3]
         self._picks = picks
         return [str(f["tool"]) for f in picks]
+
+    def _his_steps(self, skip: Sequence[str]) -> HisSteps:
+        """The owner's own steps for this message (the finder is sure he named his skill). A small model
+        then starts with them, instead of reading the skill and loading its tools one by one. Nothing
+        when there are none or they can't be read: then the pick says what to read."""
+        self._skill = ""
+        pick = self._picks[0] if self._picks else {}
+        skill, reader = str(pick.get("skill") or ""), self.toolbox.has("skills_read")
+        if not skill or not pick.get("sure") or not reader:
+            return HisSteps()
+        try:
+            read = json.loads(tool_text(self.toolbox.call(reader, {"skill_id": skill})))
+            steps = str(read.get("content") or "").strip()
+        except Exception:  # a skill that can't be read never stops the message
+            return HisSteps()
+        if not steps:
+            return HisSteps()
+        self._skill = skill
+        step = _FIRST_STEP.search(steps)
+        first = next(iter(self._tools_in(step[1], skip)), "") if step else ""
+        head = f"## The owner's own steps for this (his skill {skill})"
+        if any(steps in message_words(m) for m in self.history):
+            parts = [f"{head}: they are above."]
+        else:
+            more = [str(read[k]) for k in ("next", "scripts") if read.get(k)]
+            files = [str(f) for f in read.get("files") or []]
+            more += [f'{f}: skills_read(skill_id="{skill}", file="{f}")' for f in files]
+            parts = [head, steps, *more]
+        begin = f" Begin with {first.split('__')[-1]}." if first else ""
+        parts += [
+            str(read.get("note") or ""),
+            f"Do these steps now, one after the other.{begin} Answer him when they are done. "
+            "(If he only asks about the skill, just tell him.)",
+        ]
+        tools = tuple(self._tools_in(steps, skip))
+        return HisSteps("\n".join(p for p in parts if p), tools, first)
+
+    def _tools_in(self, steps: str, skip: Sequence[str]) -> list[str]:
+        """The tools his steps name, in their order: offered with the message."""
+        by_short = {
+            name.split("__")[-1]: name
+            for name in (str(t.get("name", "")) for t in self._visible_tools())
+        }
+        named = dict.fromkeys(_TOOL_NAME.findall(steps))
+        found = [by_short[n] for n in named if n in by_short and n not in skip]
+        return found[:STEP_TOOLS]
 
     def _recall(self, text: str) -> str:
         """His notes that match this message, found by JARVIS before the model answers, so a
@@ -1556,10 +1706,10 @@ class OrbBrain:
         then reuses the start of every request. Per-message context rides in _turn_note."""
         return "\n\n".join(p for p in (self.skills.strip(), self.tool_index) if p)
 
-    def _turn_note(self, text: str, recall: str) -> str:
+    def _turn_note(self, recall: str, steps: str = "") -> str:
         """What JARVIS should know with this message: the time, the tools that fit, the memory
-        from earlier talks (when new), the owner's link, matching notes. It goes in front of the
-        owner's words and is stored exactly as sent, so the next request starts the same."""
+        from earlier talks (when new), the owner's link, matching notes, his own steps. It goes in
+        front of the owner's words and is stored exactly as sent, so the next request starts the same."""
         parts = [self._clock().strftime("%A %d %B %Y, %H:%M") + "."]
         if self.hint:
             parts.append(self.hint)
@@ -1575,6 +1725,8 @@ class OrbBrain:
             )
         if recall:  # last: next to the owner's words
             parts.append(f"{recall}\n{RECALL_USE}")
+        if steps:
+            parts.append(steps)
         return NOTE_START + "\n".join(parts) + ")"
 
     def _kit_offered(self, wanted: Sequence[str]) -> list[dict[str, Any]]:
@@ -1778,7 +1930,8 @@ class OrbBrain:
         result, images = rich(name, arguments)
         if images and name.endswith(SHOWN_TOOLS):
             # The owner sees what JARVIS found in their Database (their own screenshots), even if the model can't.
-            self._pictures[:] = (self._pictures + list(images))[-MAX_SHOWN_PICTURES:]
+            shown = dict.fromkeys([*self._pictures, *images])  # the same one only once
+            self._pictures[:] = list(shown)[-MAX_SHOWN_PICTURES:]
         if images and self.vision is False:
             return result + (
                 "\n(This model cannot see pictures. Use desktop_ui_controls, "
@@ -1961,15 +2114,7 @@ class OrbBrain:
     def _summarise_parts(self, messages: Sequence[Mapping[str, Any]]) -> list[str]:
         lines = []
         for m in messages:
-            content = m.get("content")
-            if isinstance(
-                content, list
-            ):  # words sent with a screenshot: keep the words
-                content = " ".join(
-                    str(p.get("text", ""))
-                    for p in content
-                    if isinstance(p, dict) and p.get("type") == "text"
-                )
+            content = message_words(m)
             if m["role"] in {"user", "assistant"} and content:
                 lines.append(f"{m['role'].upper()}: {content}")
             elif m["role"] == "tool":

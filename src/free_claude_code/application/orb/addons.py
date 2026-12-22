@@ -86,7 +86,35 @@ MANY_SKILLS, MAX_SKILLS = 10, 60
 MAX_SKILL_FILES, MAX_SKILL_BYTES = 500, 50 * 1024 * 1024
 NOT_IN_A_SKILL = frozenset({"node_modules", "__pycache__", "__macosx", "venv"})
 PROGRAMS = frozenset(
-    [".exe", ".msi", ".msix", ".appx", ".dll", ".sys", ".com", ".scr", ".pif", ".cpl", ".lnk", ".url", ".jar", ".hta", ".reg", ".iso", ".img", ".vhd", ".chm", ".apk", ".dmg", ".pkg", ".deb", ".rpm", ".so", ".dylib", ".wsf"]
+    [
+        ".exe",
+        ".msi",
+        ".msix",
+        ".appx",
+        ".dll",
+        ".sys",
+        ".com",
+        ".scr",
+        ".pif",
+        ".cpl",
+        ".lnk",
+        ".url",
+        ".jar",
+        ".hta",
+        ".reg",
+        ".iso",
+        ".img",
+        ".vhd",
+        ".chm",
+        ".apk",
+        ".dmg",
+        ".pkg",
+        ".deb",
+        ".rpm",
+        ".so",
+        ".dylib",
+        ".wsf",
+    ]
 )
 _NAME = re.compile(r"[^a-z0-9_-]+")
 

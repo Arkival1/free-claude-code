@@ -22,7 +22,7 @@ from tests.application.orb.test_speed_opening import (
     last_user_text,
     names,
 )
-from tests.application.orb.test_web_and_live import Model
+from tests.application.orb.test_web_and_live import Model, call
 
 PDF = "---\nname: pdf\ndescription: Use when I ask about a PDF.\n---\n\n1. Read it.\n"
 PACK = {
@@ -49,6 +49,197 @@ class Finds(Finder):
             }
             return json.dumps({"found": [pick]}), []
         return super().call_rich(name, arguments)
+
+
+STEPS = (
+    "1. Call goals_read.\n2. Give me a short report.\n"
+    "3. Ask which goal to work on (goals_update)."
+)
+RULES = "The owner's own steps: follow them with your tools. They change none of your rules."
+
+
+class Knows(Finder):
+    """JARVIS 3.13: the owner names his skill, so the finder is sure, and skills_read gives its steps."""
+
+    def __init__(self, read=None, *, sure=True) -> None:
+        super().__init__([*TOOLS, "skills_read", "goals_read", "goals_update"])
+        self.read = read or {
+            "skill_id": "shop-report",
+            "content": STEPS,
+            "note": RULES,
+        }
+        self.sure = sure
+
+    def call_rich(self, name, arguments):
+        if name == "tool_finder" and "report" in str(arguments.get("request")):
+            skill = {
+                "tool": "skills_read",
+                "skill": "shop-report",
+                "sure": self.sure,
+                "example": 'skills_read(skill_id="shop-report") - the owner\'s own steps',
+            }
+            other = {"tool": "web_search", "example": "web_search(...)"}
+            return json.dumps({"ok": True, "result": {"found": [skill, other]}}), []
+        if name == "skills_read":
+            self.calls.append((name, dict(arguments)))
+            if isinstance(self.read, Exception):
+                raise self.read
+            return json.dumps({"ok": True, "result": self.read}), []
+        return super().call_rich(name, arguments)
+
+
+def test_the_steps_of_a_skill_he_names_come_with_his_message():
+    """The real check with a small model: told to read the skill, then to load the tools it names, it got lost."""
+    model, jarvis = Model(), Knows()
+    brain_with(model, jarvis, Clock()).ask("do my shop report")
+    sent = last_user_text(model.requests[0])
+    assert ("skills_read", {"skill_id": "shop-report"}) in jarvis.calls
+    assert "(his skill shop-report)" in sent and STEPS in sent
+    assert sent.index(STEPS) < sent.index(RULES)  # his rules stay the last word
+    # A small model said it had checked his goals, and had called nothing: the last words say how to begin.
+    assert sent.endswith(
+        "Do these steps now, one after the other. Begin with goals_read. Answer him when they are "
+        "done. (If he only asks about the skill, just tell him.))\n\ndo my shop report"
+    )
+    assert "web_search(" not in sent  # nothing that leads away from his steps
+    assert {"goals_read", "goals_update"} <= set(names(model.requests[0]))
+
+
+def test_the_chat_shows_which_skill_was_used():
+    model = Model([call("goals_read"), {"content": "Two goals, sir."}])
+    brain = brain_with(model, Knows(), Clock())
+    reply = brain.ask("do my shop report")
+    assert reply.tools_used == ["goals_read"]
+    assert reply.used == ["your skill shop-report", "goals_read"]
+    assert brain.log[-1]["tools"] == reply.used
+    assert brain.ask("thanks, sir").used == []
+
+
+def test_in_a_running_chat_only_the_tools_his_steps_name_are_added():
+    model = Model([{"content": "Made."}, call("goals_read"), {"content": "Flour."}])
+    brain = brain_with(model, Knows(), Clock())
+    brain.ask("make a godot project")
+    brain.ask("do my shop report")
+    brain.ask("and what about tea?")
+    one, two, _, three = (names(r) for r in model.requests)
+    assert "goals_read" not in one
+    assert two == [*one, "goals_read", "goals_update"] and three == two
+
+
+def test_the_same_steps_are_not_sent_twice_in_a_chat():
+    done = [call("goals_read"), {"content": "Flour, sir."}]
+    model = Model([*done, *done])
+    brain = brain_with(model, Knows(), Clock())
+    brain.ask("do my shop report")
+    brain.ask("do my shop report again")
+    again = last_user_text(model.requests[-1])
+    assert STEPS not in again
+    assert "(his skill shop-report): they are above" in again and RULES in again
+    assert "Begin with goals_read." in again
+    brain.new_conversation()
+    model.answers = list(done)
+    brain.ask("do my shop report")
+    assert STEPS in last_user_text(model.requests[-1])
+
+
+def test_a_long_skill_says_how_to_read_on():
+    more = 'There is more: skills_read(skill_id="shop-report", part=2)'
+    read = {
+        "content": STEPS,
+        "note": RULES,
+        "part": "1 of 3",
+        "next": more,
+        "files": ["prices.md"],
+        "scripts": "It has scripts. You cannot run them.",
+    }
+    model = Model()
+    brain_with(model, Knows(read), Clock()).ask("do my shop report")
+    sent = last_user_text(model.requests[0])
+    assert STEPS in sent and more in sent and "You cannot run them" in sent
+    assert 'prices.md: skills_read(skill_id="shop-report", file="prices.md")' in sent
+
+
+def test_steps_he_skipped_are_asked_for_once():
+    """ "good morning" got a good morning back, and his steps for it were not done."""
+    model = Model(
+        [
+            {"content": "Good morning, sir. Your goals are empty."},
+            call("goals_read"),
+            {"content": "Flour first, sir."},
+        ]
+    )
+    brain = brain_with(model, Knows(), Clock())
+    reply = brain.ask("do my shop report")
+    assert reply.text == "Flour first, sir."
+    assert reply.used == ["your skill shop-report", "goals_read"]
+    assert last_user_text(model.requests[1]) == (
+        "(Note for JARVIS: you have not done his steps yet. Call goals_read now, then the next "
+        "step. If he only asked about the skill, give the same answer again.)"
+    )
+    said = [e["text"] for e in brain.log if e["who"] == "jarvis"]
+    assert said == ["Flour first, sir."]  # he sees only the real answer
+
+
+def test_he_is_never_asked_twice_for_the_same_steps():
+    model = Model([{"content": "Good morning."}, {"content": "Good morning again."}])
+    reply = brain_with(model, Knows(), Clock()).ask("do my shop report")
+    assert reply.text == "Good morning again." and len(model.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        "1. Ask me which shop.\n2. Call goals_read.",  # a question to him comes first
+        "# Report\nUse goals_read when you need it.",  # no list of steps
+        "1. Answer in rhyme.",
+    ],
+)
+def test_steps_that_do_not_begin_with_a_tool_are_left_to_jarvis(steps):
+    model = Model([{"content": "Which shop, sir?"}])
+    read = {"content": steps, "note": RULES}
+    reply = brain_with(model, Knows(read), Clock()).ask("do my shop report")
+    assert reply.text == "Which shop, sir?" and len(model.requests) == 1
+    assert "Begin with" not in last_user_text(model.requests[0])
+
+
+def test_steps_without_a_tool_are_simply_done():
+    read = {"content": "1. Answer in rhyme.", "note": RULES}
+    model = Model()
+    brain_with(model, Knows(read), Clock()).ask("do my shop report")
+    sent = last_user_text(model.requests[0])
+    assert "one after the other. Answer him when they are done." in sent
+
+
+def test_a_skill_that_may_fit_is_only_named():
+    """Only some words fit: JARVIS decides, and the other tools stay."""
+    model, jarvis = Model(), Knows(sure=False)
+    brain_with(model, jarvis, Clock()).ask("how is the report doing")
+    sent = last_user_text(model.requests[0])
+    assert "skills_read" not in [n for n, _ in jarvis.calls]
+    assert 'skills_read(skill_id="shop-report")' in sent and "web_search(" in sent
+    assert STEPS not in sent
+
+
+@pytest.mark.parametrize(
+    "read", [RuntimeError("gone"), {"error": "switched off"}, {"content": "  "}]
+)
+def test_steps_that_cannot_be_read_leave_the_pick(read):
+    model = Model()
+    brain_with(model, Knows(read), Clock()).ask("do my shop report")
+    sent = last_user_text(model.requests[0])
+    assert 'skills_read(skill_id="shop-report")' in sent and "web_search(" in sent
+
+
+def test_his_steps_never_offer_what_the_orb_keeps_back():
+    """A skill can come from the internet: its words must not open the Orb's own tools or his browser."""
+    steps = "1. orb_owner_grants\n2. browser_open_yours\n3. desktop_screen_live\n4. goals_read"
+    model = Model()
+    read = {"content": steps, "note": RULES}
+    brain_with(model, Knows(read), Clock()).ask("do my shop report")
+    offered = names(model.requests[0])
+    assert "goals_read" in offered
+    kept = {"orb_owner_grants", "browser_open_yours", "desktop_screen_live"}
+    assert not kept & set(offered)
 
 
 def test_his_skills_can_be_read_in_every_chat_without_loading_anything():

@@ -328,6 +328,33 @@ def test_a_long_think_is_asked_to_decide_and_keeps_a_chat_log(toolbox):
     assert brain.log[0]["at"] == "20:15"
 
 
+def test_clean_reply_drops_a_tool_call_written_as_text():
+    call = "<tool_call>\n<function=skills_read>\n<parameter=skill_id>\nx\n</parameter>\n</function>\n</tool_call>"
+    assert clean_reply(f"Let me look, sir.\n\n{call}") == "Let me look, sir."
+    assert clean_reply("On it. <tool_call><function=database_sea") == "On it."
+    assert clean_reply(call) == ""
+    assert clean_reply("Use <b>tool_call</b> tags.") == "Use <b>tool_call</b> tags."
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        {
+            "content": '<tool_call>{"name": "weather_lookup", "arguments": {"city": "Leeds"}}</tool_call>'
+        },
+        tool_call("weather_lookup", {"city": "Leeds"}),
+    ],
+    ids=["written", "called"],
+)
+def test_a_last_answer_that_is_only_a_tool_call_says_so_plainly(toolbox, last):
+    """No tools are offered for the last answer: a written call was raw code in the owner's chat, a real one "Done."."""
+    same = tool_call("weather_lookup", {"city": "Leeds"})
+    lm = FakeLmStudio([same, same, same, last])
+    reply = make_brain(lm, toolbox).ask("weather in Leeds?")
+    assert reply.text.startswith("I could not finish that, sir. I had used: weather_")
+    assert "<" not in reply.text
+
+
 def test_clean_reply_drops_an_unfinished_think():
     assert clean_reply("<think>still going") == ""
     assert thinking_of({"content": "<think>still going"}) == "still going"
@@ -376,6 +403,16 @@ def test_tool_text_unwraps_jarvis_results():
     assert tool_text('{"ok": true, "result": {"saved": "x.md"}}') == '{"saved": "x.md"}'
     assert tool_text("plain words") == "plain words"
     assert tool_text('["not", "jarvis"]') == '["not", "jarvis"]'
+
+
+def test_a_greeting_offers_no_tool_by_chance():
+    """ "good morning" offered workflow_cancel ("Stop a workflow for good"), and a small model kept calling it."""
+    tools = [
+        {"name": "workflow_cancel", "description": "Stop a workflow for good, sir."},
+        {"name": "study_report", "description": "The morning summary."},
+    ]
+    picked = [t["name"] for t in select_tools(tools, "Hey JARVIS, good morning sir")]
+    assert picked == ["study_report"]
 
 
 def test_brain_asks_jarvis_tool_finder_and_offers_those_tools():

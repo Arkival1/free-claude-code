@@ -117,6 +117,46 @@ def test_matching_notes_ride_with_the_message() -> None:
     assert [e["text"] for e in brain.log if e.get("who") == "you"] == [text]
 
 
+def test_what_he_labelled_is_found_and_a_picture_can_be_shown() -> None:
+    """ "Show me my recipes": the words he asks for are only in the labels he gave the photo."""
+    soup = {
+        "file": "Screenshots/IMG_2041.png",
+        "part": 0,
+        "title": "IMG_2041",
+        "snippet": "(found by its label)",
+        "kind": "screenshot",
+        "labels": ["recipes", "soup"],
+        "about": "Nan's onion soup card",
+    }
+    lease = {
+        "file": "Information/scan.pdf",
+        "title": "scan",
+        "snippet": "Rent is due on the 3rd.",
+        "kind": "document",
+        "labels": ["recipes"],
+    }
+    card = {
+        "file": "Information/scan 2.pdf",
+        "title": "scan 2",
+        "snippet": "(found by its label)",
+        "kind": "document",
+        "labels": ["recipes"],
+    }
+    model = Model()
+    jarvis = Notes(database=[soup, lease, card])
+    brain_with(model, jarvis, Clock()).ask("show me my recipes")
+    sent = last_user_text(model.requests[0])
+    assert (
+        "«IMG_2041»: labelled recipes, soup: Nan's onion soup card "
+        "(a picture: call database_search to show it to him)" in sent
+    )
+    assert "«scan»: labelled recipes. Rent is due on the 3rd." in sent
+    assert (
+        "«scan 2»: labelled recipes "
+        '(read it with database_read(file="Information/scan 2.pdf"))' in sent
+    )
+
+
 class NotesAndFinder(Notes):
     """JARVIS with notes and its tool_finder, which suggests a tool for every message."""
 

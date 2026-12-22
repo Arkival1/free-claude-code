@@ -76,6 +76,56 @@ def test_screenshots_found_in_the_database_are_shown_to_the_owner():
     )  # his own screen is not "found"
 
 
+def test_the_same_picture_is_shown_once():
+    box = PictureBox({"database_search": 1, "database_read": 1})
+    lm = FakeLmStudio(
+        [
+            tool_call("database_search", {"query": "recipes"}, "a"),
+            tool_call("database_read", {"file": "db:a.png"}, "b"),
+            tool_call("database_search", {"query": "nan's onion soup card"}, "c"),
+            {"content": "Here it is, sir."},
+        ]
+    )
+    shown = make_brain(lm, box).ask("show me my recipes").pictures
+    assert shown == [f"{PICTURE}database_search0", f"{PICTURE}database_read0"]
+
+
+def _picture_words(request: dict[str, Any]) -> list[str]:
+    return [
+        part["text"]
+        for m in request["messages"]
+        if isinstance(m.get("content"), list)
+        for part in m["content"]
+        if part.get("type") == "text" and part["text"].startswith("Here is the")
+    ]
+
+
+def test_his_own_photo_is_not_given_as_the_screen():
+    """ "Show me my recipes": told "Here is the screen, before you click", a small model tried to zoom in and click."""
+    box = PictureBox({"database_search": 1, "desktop_screenshot": 1})
+    lm = FakeLmStudio(
+        [
+            tool_call("database_search", {"query": "recipes"}, "a"),
+            {"content": "Nan's onion soup, sir."},
+            tool_call("desktop_screenshot", {}, "b"),
+            {"content": "Notepad is open."},
+        ]
+    )
+    brain = make_brain(lm, box)
+    brain.ask("show me my recipes")
+    (words,) = _picture_words(lm.requests[1])
+    assert words.startswith("Here is the owner's own picture from database_search")
+    assert "click" not in words and "screen" not in words.replace("the screen", "", 1)
+    brain.ask("what is on my screen?")
+    (words,) = _picture_words(lm.requests[-1])
+    assert "Before you click" in words
+    # The older one shrinks to a line that says how to see it again.
+    assert any(
+        "database_search shows it again" in str(m.get("content"))
+        for m in lm.requests[-1]["messages"]
+    )
+
+
 def test_the_owner_sees_the_pictures_even_when_the_model_cannot():
     box = PictureBox({"database_read": 1})
     lm = FakeLmStudio(
