@@ -155,3 +155,17 @@ grants a permission. Nothing the app does needs administrator rights or the inte
 
 ## 8. Versions
 JARVIS 3.13.0 (its own ZIP) and FCC 6.16.0 (`skills_read` always offered, skill links). Each works with the older other.
+
+## 9. Decided while building (22 Dec 2026)
+- **His steps come with his message.** When he names a skill (its name, or words the skill has in quotes), the Orb reads
+  the steps itself, offers the tools they name, asks once for steps that were skipped, and writes "Used: your skill X"
+  under the answer. A small model did not reliably read the skill first. A skill that only may fit is just named.
+- **Skill packs from a link wait for Install**, also with "ready as soon as I paste them" on: JARVIS does what a skill
+  says. They land in his own Skills folder. One he already has is never changed; Remove and Update all leave his alone.
+- **No JARVIS tool adds skills**: the model could call it. Only the app and the Orb's Install button do.
+- **Shortcuts are made through Windows' own object, not PowerShell** (Smart App Control, and it can be tested).
+- **What the Recycle Bin does not take is kept in `JARVIS Database\.removed`**, and he is told: Windows deletes a file
+  bigger than the bin, or on a stick, for good without a word. No question window, since it would block JARVIS's server.
+- **An empty goals file says so.** A small model otherwise made goals up when he tried the example skill.
+- Left as it was: a GitHub link whose branch name has a slash in it is not understood by "Add from link".
+- Not confirmed here: the taskbar icon (Wine does not keep the app's name in a shortcut).

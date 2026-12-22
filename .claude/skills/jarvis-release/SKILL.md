@@ -17,7 +17,8 @@ extract, then `UPDATE_JARVIS.bat` keeps their settings, notes and memory) and th
 2. `CHANGELOG.md`: a `## 3.x.y — <date>` section at the top, written for the owner: what they will
    notice, in plain words, then tests. No code jargon in the first lines.
 3. Tests: run the **whole** suite AFTER the bump, `python -m pytest -q -p no:cacheprovider tests`
-   (all pass), and the Qt companion tests. A test may pin the version: running only the pin files
+   (all pass), and the Qt window tests (`tests/test_v380_companion.py`, `tests/test_v3130_app_window.py`) on a Python
+   with PySide6 and `QT_QPA_PLATFORM=offscreen`: the others skip them. A test may pin the version: running only the pin files
    once shipped a stale pin. Prefer tests that compare versions with each other over literals.
 4. Commit in the JARVIS work repo, then build and swap the zip:
 ```bash

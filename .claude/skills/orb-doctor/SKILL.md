@@ -82,6 +82,9 @@ commit it as the baseline, edit there, and ship with the `jarvis-release` skill.
 | He doesn't see the screen / no red Live light | Live view off, a model without pictures, or JARVIS < 3.12 (`desktop_screen_live`) | Orb gear or gold orb right-click (`/orb/api/live_view`); `brain._live_look`; a password manager in front sends no picture |
 | He says a deleted or finished study is "running at step N" | his step notes ("Steps on his own <run id>") read as memories (JARVIS < 3.12.3) | JARVIS `memory_vault` `STEP_TITLES`, `set_aside._forget_steps`; what a new chat gets: `memory_resume` and the brain's `_studies_now` |
 | The Activity feed holds one line again and again | FCC asks JARVIS on a timer, and JARVIS posts every call | JARVIS `server.py` `feed_line` (silent when the Orb runs him); `autopilot.step`, `ASIDE_READ_SECONDS` |
+| JARVIS does not use a skill the owner gave him | it is off, has a problem, or his words are not in its "when" line | JARVIS Custom Files > Skills > "Try it" with his exact words; JARVIS `my_skills.py` `fits` (sure = its name, or words it has in quotes); FCC `brain._his_steps` puts a sure one's steps in the message, and "Used: your skill X" stands under the answer |
+| The JARVIS Custom Files icon is missing or does nothing | PySide6 is not in JARVIS's `.venv` (he answered n), or the JARVIS folder moved | `START_CUSTOM_FILES.bat` installs it and shows errors; icons: JARVIS `app_shortcuts.py` (updater and Set up); app errors: `custom_files_errors.log` in JARVIS's data folder |
+| A labelled file is not found | labels are in `JARVIS Database/.jarvis-labels.json`, the words in a file come from the reader, and only one JARVIS process reads | JARVIS `labels.py`, `database.py` (`index_now` wakes the reader within seconds) |
 
 ## Common mistakes
 - Diagnosing from FCC alone: half the bugs are JARVIS-side or name drift. Always pass a JARVIS.
