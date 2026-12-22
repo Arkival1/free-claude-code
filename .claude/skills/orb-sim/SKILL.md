@@ -48,7 +48,8 @@ A JARVIS Python is made as in the `orb-doctor` skill. Exit code 1 when any expec
   summary of `summary_chars` (use 40000 to force saves bigger than one JARVIS note).
 - `pad` lengthens every owner message; with a small `context` (16000) it forces memory saves.
 - `seed` writes files under the throwaway `JARVIS_Brain/` before the chat starts.
-- `expect`: `tools_used` (in order, subset), `reply_contains`, `result_contains`, `refused_min`
+- `expect`: `tools_used` (in order, subset), `reply_contains`, `result_contains`, `results_in_order`
+  (JARVIS's answers, e.g. asked first, then deleted), `refused_min`
   (calls answered "NOT RUN"), `notes_saved_min` (files in `JARVIS_Brain/Memory`), `no_errors` (default true).
 
 ## Turning an owner's report into a scenario

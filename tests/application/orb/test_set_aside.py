@@ -38,6 +38,7 @@ class AsideJarvis(FakeJarvis):
         self.extra = tools
         self.grants: list[dict[str, Any]] = []
         self.fail_delete = False
+        self.looks = 0  # how often the Orb asked for the list
 
     def tools(self) -> list[dict[str, Any]]:
         more = [
@@ -61,6 +62,7 @@ class AsideJarvis(FakeJarvis):
             self.grants.append(dict(args))
             return ok({"risky_seconds": args.get("risky_seconds", 0)})
         if short == "workflow_status":
+            self.looks += 1
             run = {**PLAN, "status": self.status}
             return ok(
                 {
@@ -172,7 +174,7 @@ def test_activity_lines_say_on_his_own(tmp_path) -> None:
     pilot, _jarvis, _lm, studio = make(tmp_path, lm=lm)
     pilot.work("run-1", "owner")
     feed = [item["text"] for item in studio.activity.snapshot()["feed"]]
-    assert "On his own: used jarvis__workspace_write" in feed
+    assert "On his own: used workspace_write" in feed
     assert not [line for line in feed if "Autopilot" in line]
 
 
@@ -224,7 +226,74 @@ def test_other_chat_tools_leave_the_list_alone(tmp_path) -> None:
     jarvis.status = "set_aside"
     pilot.chat_used("jarvis__web_search")
     assert pilot.status()["set_aside"] == []
-    assert not [n for n, _ in jarvis.calls if n == "workflow_status"]
+    assert jarvis.looks == 0
+
+
+def test_delete_takes_its_card_off_the_activity_panel(tmp_path) -> None:
+    # The owner's live test (2026-12-22): he deleted a study, and its card stayed, saying "Set aside by the owner".
+    pilot, jarvis, _lm, studio = make(tmp_path, jarvis=AsideJarvis())
+    studio.activity.update("wf-run-1", title="Research: Plan things", status="stale")
+    studio.activity.update("wf-run-2", title="Research: Another", status="running")
+    jarvis.status = "set_aside"
+    pilot.delete("run-1")
+    assert [t["id"] for t in studio.activity.snapshot()["tasks"]] == ["wf-run-2"]
+    jarvis.fail_delete = True
+    jarvis.status = "set_aside"
+    studio.activity.update("wf-run-1", title="Research: Plan things", status="stale")
+    pilot.delete("run-1")  # it failed: still there, so its card is too
+    assert len(studio.activity.snapshot()["tasks"]) == 2
+
+
+def test_paused_he_looks_at_the_list_now_and_then_not_every_half_minute(
+    tmp_path,
+) -> None:
+    # Found in the same live test: paused, the helper asked JARVIS every 30 seconds, and JARVIS wrote each one in the
+    # Activity feed. Two hours of "Used workflow_status" lines, and nothing else to see.
+    now = [1000.0]
+    pilot, jarvis, *_ = make(tmp_path, jarvis=AsideJarvis(), timer=lambda: now[0])
+    pilot.set_paused(True)
+    for _ in range(20):  # ten minutes
+        assert pilot.step() == 30.0
+        now[0] += 30.0
+    assert jarvis.looks == 2
+    pilot.set_paused(False)
+    pilot.set_paused(True)
+    pilot.step()
+    assert jarvis.looks == 3  # just paused again: he looks right away
+
+
+def test_paused_he_tries_again_soon_when_jarvis_did_not_answer(tmp_path) -> None:
+    now = [1000.0]
+
+    class Late(AsideJarvis):
+        up = False
+
+        def call(self, name: str, args: dict[str, Any]) -> str:
+            if not self.up:
+                raise RuntimeError("JARVIS is still starting")
+            return super().call(name, args)
+
+    jarvis = Late()
+    jarvis.status = "set_aside"
+    pilot, *_ = make(tmp_path, jarvis=jarvis, timer=lambda: now[0])
+    pilot.set_paused(True)
+    pilot.step()
+    assert pilot.status()["set_aside"] == []
+    jarvis.up = True
+    now[0] += 30.0
+    pilot.step()
+    assert pilot.status()["set_aside"] == [PLAN]
+
+
+def test_the_chat_deleting_what_he_was_on_takes_cancel_away(tmp_path) -> None:
+    pilot, jarvis, *_ = make(tmp_path, jarvis=AsideJarvis())
+    pilot.current = {"run_id": "run-1", "title": "Plan things", "kind": "owner"}
+    pilot.set_paused(True)
+    pilot.chat_used("jarvis__workflow_carry_on")
+    assert pilot.current["run_id"] == "run-1"  # still his: Cancel stays
+    jarvis.status = "deleted"
+    pilot.chat_used("jarvis__workflow_delete")
+    assert pilot.current == {}
 
 
 def test_the_orb_tells_the_study_helper_what_the_chat_used() -> None:

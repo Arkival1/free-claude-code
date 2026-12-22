@@ -13,12 +13,23 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.15.3: a deleted study is really gone.
+- Delete a study and its card leaves the Activity panel at once. Together with
+  JARVIS 3.12.3 the notes he saved while studying it go too, so he no longer
+  tells you that a deleted study is running.
+- "Stop, delete it" in the chat works on a study he is still doing. He asks you
+  once; "yeas" and "yea" count as a yes too.
+- The Activity feed is yours again: the Orb asked JARVIS for the set-aside list
+  every 30 seconds while he was paused, and each time showed up as "Used
+  workflow_status".
+Needs JARVIS 3.12.3 (its own download).
+
 New in 6.15.2: fixes from your live test.
-- "Stop it", "delete it" or "carry on with ..." about a study or project now
-  gives JARVIS the right tools at once, instead of him searching for minutes.
+- "Stop it", "delete it" or "carry on with ..." about a study or project gives
+  JARVIS the right tools at once, so he doesn't have to load them first.
   (Deleting still asks you first.)
-- At the start of a chat JARVIS gets what is running and what is set aside
-  right now, so an older note can't make him say a set-aside study is running.
+- At the start of a chat JARVIS gets what is in progress and what is set aside
+  right now.
 - The set-aside list updates as soon as JARVIS sets something aside, carries
   it on or deletes it from the chat.
 

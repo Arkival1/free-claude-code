@@ -821,3 +821,15 @@ def test_the_study_helper_hears_what_the_chat_used():
     app, _brain = app_with_fake_brain()
     pilot = orb_autopilot(Request({"type": "http", "app": app}))
     assert app.state.orb_studio.after_tool == pilot.chat_used
+
+
+def test_jarvis_can_say_a_study_is_gone():
+    # JARVIS 3.12.3 says so when a study is deleted; its card goes at once, and a late report can't start a new one.
+    app, _brain = app_with_fake_brain()
+    client = local_client(app)
+    card = {"id": "wf-run-0001", "title": "Research: Cafe website colours"}
+    client.post("/orb/api/activity", json={**card, "status": "stale"})
+    gone = {**card, "status": "cancelled", "detail": "Deleted.", "gone": True}
+    for _ in range(2):
+        assert client.post("/orb/api/activity", json=gone).status_code == 200
+        assert client.get("/orb/api/activity").json()["tasks"] == []

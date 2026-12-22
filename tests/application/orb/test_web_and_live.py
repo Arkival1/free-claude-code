@@ -205,6 +205,15 @@ def test_a_yes_to_a_question_about_sending_unlocks_it_for_that_turn() -> None:
     assert jarvis.grants()[-1]["risky_seconds"] == 0
 
 
+def test_the_owners_own_spellings_of_yes_count() -> None:
+    # He writes "yeas build it", "yea": JARVIS asked him again.
+    ask = "Shall I delete Cafe website colours and its notes?"
+    for said in ("yea", "yeas", "Yeas delete it", "yess", "yeh", "ye", "yh do it"):
+        assert approves_risky(said, ask), said
+    for said in ("yeas but wait", "yesterday's one?", "year 2", "yell", "yea no"):
+        assert not approves_risky(said, ask), said
+
+
 def test_a_link_from_the_owner_offers_the_browser_tools() -> None:
     model = Model()
     brain = make(model, FakeJarvis())

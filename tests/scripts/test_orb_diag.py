@@ -343,6 +343,7 @@ def test_every_built_in_scenario_is_valid() -> None:
         "tools_used",
         "reply_contains",
         "result_contains",
+        "results_in_order",
         "refused_min",
         "notes_saved_min",
         "no_errors",
@@ -352,6 +353,18 @@ def test_every_built_in_scenario_is_valid() -> None:
     for s in scenarios:
         assert set(s) <= allowed, s.get("name")
         assert s["owner"] and set(s.get("expect", {})) <= expectations, s.get("name")
+
+
+def test_a_scenario_can_check_that_jarvis_asked_before_he_deleted() -> None:
+    asked, deleted = "Shall I delete it?", '{"deleted": "it"}'
+    expect = {"results_in_order": ["shall i delete", "deleted"]}
+
+    def passes(results: list[str]) -> bool:
+        return sim.check(expect, [], results, 0, [], "", 0, lambda _line: None)
+
+    assert passes([asked, "something else", deleted])
+    assert not passes([deleted, asked])  # deleted first, asked after
+    assert not passes([asked])
 
 
 def test_the_report_shows_every_area_it_checked() -> None:

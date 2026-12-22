@@ -36,7 +36,7 @@ _ASK = re.compile(
     r"\b(" + "|".join(w.replace(" ", " ?") for w in ASK_WORDS) + r")\b", re.I
 )
 _YES = re.compile(
-    r"^\s*(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|send it|post it|press it|"
+    r"^\s*(ye+(?:a+h?s?|s+|p|h)?|yup|yh|sure|ok|okay|go ahead|do it|send it|post it|press it|"
     r"confirm(?:ed)?|approved?|please do|y)\b",
     re.I,
 )

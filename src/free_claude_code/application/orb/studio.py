@@ -136,7 +136,7 @@ class OrbStudio:
             return self._brain
 
     def _tool_used(self, name: str) -> None:
-        self.activity.note(f"Used {name}", "orb")
+        self.activity.note(f"Used {name.split('__')[-1]}", "orb")
         if self.after_tool is not None:
             with contextlib.suppress(
                 Exception

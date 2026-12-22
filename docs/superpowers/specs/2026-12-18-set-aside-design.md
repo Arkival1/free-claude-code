@@ -61,6 +61,18 @@ it.
   Recycle Bin, so it can still be undone.
 - **Paused mid-step.** The studying already stops between steps when paused, so Cancel never cuts a step in half.
 
+## Changed after the owner's live test (2026-12-22, FCC 6.15.3 and JARVIS 3.12.3)
+
+He deleted a study and JARVIS still said it was running at step 3 of 9. Found by replaying it on the real FCC and
+JARVIS: while he studies, JARVIS saves his older steps as notes in `JARVIS_Brain/Memory`, outside the item's folder,
+and the briefing at the start of a chat listed them as things the owner had asked him to remember. So:
+
+- **Delete also takes that item's step notes** ("Steps on his own <run id> ...") and their lines in the Memory Index,
+  to the same Recycle Bin. This widens goal 5 and the second anti-goal: the button already says "and the notes he made
+  for it", and these are notes he made for it. Nothing else outside the folder is touched.
+- **Delete works on an item he is still on,** on the owner's word in the chat, without setting it aside first.
+- JARVIS's step notes are no longer listed as memories, and its card leaves the Activity panel with it.
+
 ## Left to the builder
 
 - Tool names and how the chat's words ("coyote time") find the item.

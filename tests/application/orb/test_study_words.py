@@ -1,7 +1,7 @@
-"""The owner's live test (2026-12-22): his first message was "jarvis_status", so the chat's tools held
-nothing for studies. When he then said "stop dealate it" about the research JARVIS had just named,
-JARVIS loaded tools and kept calling workflow_status for minutes. And JARVIS said a study was
-running when it was set aside: the briefing at the start of a chat held only older notes.
+"""The owner's live test (2026-12-22): he had deleted a study, and JARVIS said it was running at step 3 of 9:
+the briefing at the start of a chat listed the step notes JARVIS had saved while studying (JARVIS 3.12.3 deletes
+those too). His first message was "jarvis_status", so the chat's tools held nothing for studies, and when he said
+"stop dealate it" JARVIS first had to load tools, which made the model read the whole chat again (minutes).
 
 Now the owner's words about stopping, carrying on or deleting a study bring those tools, and the
 briefing ends with what is running and what is set aside right now."""
@@ -85,12 +85,13 @@ def test_the_briefing_ends_with_what_is_running_and_set_aside_now() -> None:
     brain.ask("hello")
     note = last_user_text(model.requests[0])
     now = note[note.index("right now") :]
-    assert "Running: Godot tilemaps (2 of 9: Notes)" in now
-    assert "Set aside by the owner, not running: Cafe website colours" in now
+    assert "In progress: Godot tilemaps (2 of 9: Notes)" in now
+    assert "Set aside by the owner, not in progress: Cafe website colours" in now
     assert note.index("Earlier conversation") < note.index("right now")
 
 
-def test_no_studies_add_nothing_to_the_briefing() -> None:
+def test_with_nothing_running_the_briefing_says_so() -> None:
+    # He deleted the study: only the older note speaks of it, so the briefing must say that nothing runs.
     class Quiet(Briefing):
         def call_rich(
             self, name: str, arguments: Mapping[str, Any]
@@ -102,6 +103,17 @@ def test_no_studies_add_nothing_to_the_briefing() -> None:
 
     model = Model()
     brain = brain_with(model, Quiet([*WITH_STUDIES, "memory_resume"]), Clock())
+    brain.resumed = False
+    brain.ask("hello")
+    note = last_user_text(model.requests[0])
+    now = note[note.index("right now") :]
+    assert "In progress: none" in now and "Set aside" not in now
+    assert "finished or deleted" in now
+
+
+def test_an_older_jarvis_without_studies_adds_nothing() -> None:
+    model = Model()
+    brain = brain_with(model, Briefing([*TOOLS, "memory_resume"]), Clock())
     brain.resumed = False
     brain.ask("hello")
     assert "right now" not in last_user_text(model.requests[0])

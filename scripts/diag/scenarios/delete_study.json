@@ -1,0 +1,56 @@
+{
+  "name": "\"stop dealate it\", then \"yeas\": a running study is deleted, only after his yes (live test, 22 Dec 2026)",
+  "owner": [
+    "start a research project on cafe website colours for my shop",
+    "stop dealate it",
+    "yeas"
+  ],
+  "model": [
+    {
+      "tool": "workflow_start",
+      "args": {
+        "kind": "research",
+        "title": "Cafe website colours",
+        "goal": "for my shop"
+      }
+    },
+    {
+      "text": "I started a research project on Cafe website colours."
+    },
+    {
+      "tool": "workflow_delete",
+      "args": {
+        "title": "cafe website colours"
+      }
+    },
+    {
+      "text": "Shall I delete Cafe website colours and its notes?"
+    },
+    {
+      "tool": "workflow_delete",
+      "args": {
+        "title": "cafe website colours"
+      }
+    },
+    {
+      "tool": "workflow_status",
+      "args": {}
+    },
+    {
+      "text": "Cafe website colours is deleted."
+    }
+  ],
+  "expect": {
+    "tools_used": [
+      "workflow_start",
+      "workflow_delete",
+      "workflow_delete"
+    ],
+    "results_in_order": [
+      "Shall I delete Cafe website colours",
+      "\"deleted\": \"Cafe website colours\"",
+      "\"running\": []"
+    ],
+    "reply_contains": "is deleted"
+  }
+}

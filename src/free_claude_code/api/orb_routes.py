@@ -168,6 +168,7 @@ class OrbActivityPayload(BaseModel):
     reset_percent: bool = False
     log: list[str] | None = Field(default=None, max_length=20)
     note: str | None = Field(default=None, max_length=300)
+    gone: bool = False  # JARVIS 3.12.3: the owner deleted this study or project
 
 
 class OrbPrivacyPayload(BaseModel):
@@ -774,8 +775,11 @@ def orb_report_activity(
     board = orb_studio(request).activity
     if payload.note:
         board.note(payload.note, payload.source or "jarvis")
+    if payload.gone:
+        board.remove(payload.id or "")
+        return {"id": None}
     fields = payload.model_dump(
-        exclude={"id", "note", "reset_percent"}, exclude_none=True
+        exclude={"id", "note", "reset_percent", "gone"}, exclude_none=True
     )
     if payload.reset_percent:
         fields["percent"] = None

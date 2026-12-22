@@ -25,7 +25,7 @@ A scenario (JSON):
       ],
       "expect": {"tools_used": ["jarvis_status"], "reply_contains": "3.10",
                  "result_contains": "Coyote", "refused_min": 1, "notes_saved_min": 1,
-                 "no_errors": true}
+                 "results_in_order": ["first answer", "a later one"], "no_errors": true}
     }
 When the script runs out, the scripted model answers "Done." Exit code 1 if any check fails.
 """
@@ -310,6 +310,17 @@ def check(
                 any(
                     expect["result_contains"].casefold() in r.casefold()
                     for r in results
+                ),
+            )
+        )
+    if "results_in_order" in expect:
+        left = iter([r.casefold() for r in results])
+        outcomes.append(
+            (
+                f"JARVIS answered {expect['results_in_order']} in this order",
+                all(
+                    any(want.casefold() in r for r in left)
+                    for want in expect["results_in_order"]
                 ),
             )
         )

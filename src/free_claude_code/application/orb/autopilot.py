@@ -51,6 +51,9 @@ MAX_ROUNDS = 40  # model turns per stage attempt before asking JARVIS to check t
 DELETE_GRANT_SECONDS = 30
 OLD_JARVIS = "This needs JARVIS 3.12.2: update JARVIS to 3.12.2 (its own download)."
 ASIDE_TOOLS = ("workflow_set_aside", "workflow_carry_on", "workflow_delete")
+# Paused or switched off, the set-aside list is read again this often (his buttons and the chat
+# update it at once; only LM Studio's chat could change it unseen).
+ASIDE_READ_SECONDS = 5 * 60
 
 MAX_NUDGES = 3
 # One stage attempt: after this, JARVIS checks what is done and tries again later.
@@ -303,6 +306,7 @@ class Autopilot:
         self.paused = bool(saved.get("paused", False))
         # What the owner set aside (JARVIS 3.12.2 keeps the list; this is the last copy read).
         self.set_aside_list: list[dict[str, Any]] = []
+        self._aside_read: float | None = None  # when (None: read it at the next look)
 
     # ---------- persistence ----------
     @property
@@ -384,6 +388,7 @@ class Autopilot:
 
     def set_paused(self, on: bool) -> None:
         self.paused = bool(on)
+        self._aside_read = None
         self._write()
         self.journal("paused by the owner" if on else "resumed by the owner")
         self.kick()
@@ -544,6 +549,9 @@ class Autopilot:
         if "error" not in got:
             if run_id in self.study_runs:
                 self.study_runs.remove(run_id)
+            if self.current.get("run_id") == run_id:
+                self.current = {}
+            self.studio.activity.remove(f"wf-{run_id}"[:64])  # JARVIS's id for its card
             self.journal("deleted by the owner", run_id=run_id)
             self._write()
             self._read_set_aside()
@@ -551,11 +559,15 @@ class Autopilot:
 
     def chat_used(self, name: str) -> None:
         """The chat used a tool: when it set something aside, carried it on or deleted it, the
-        Orb's set-aside list shows that now (not at the next look, up to a minute later)."""
+        Orb's set-aside list and Cancel show that now (not at the next look)."""
         if name.split("__")[-1] not in ASIDE_TOOLS:
             return
         with contextlib.suppress(Exception):
-            self._read_set_aside()
+            status = self._tool("workflow_status")
+            self._read_set_aside(status)
+            going = [r.get("run_id") for r in status.get("running") or []]
+            if "error" not in status and self.current.get("run_id") not in going:
+                self.current = {}
         self.kick()  # carried on: he may pick it up again
 
     def _aside_tool(self, name: str, run_id: str) -> dict[str, Any]:
@@ -574,6 +586,7 @@ class Autopilot:
             for r in status.get("set_aside") or []
             if isinstance(r, dict) and r.get("run_id")
         ]
+        self._aside_read = self._timer()
 
     def pick(self) -> tuple[str, str] | None:
         """(run_id, 'owner' | 'study') to work on now, or None."""
@@ -656,8 +669,10 @@ class Autopilot:
                 else "studying on his own is switched off",
             )
             # The list still shows what is set aside (JARVIS not answering: the last copy stays).
-            with contextlib.suppress(Exception):
-                self._read_set_aside()
+            read = self._aside_read
+            if read is None or self._timer() - read >= ASIDE_READ_SECONDS:
+                with contextlib.suppress(Exception):
+                    self._read_set_aside()
             return 30.0
         if self._owner_talking():
             self.state, self.why = "waiting", "you are talking to JARVIS"
@@ -1034,7 +1049,9 @@ class Autopilot:
         if name.split("__")[-1].startswith(("desktop_", *HANDS)):
             self._own_input_at = self._timer()  # Windows will count this as PC use
         self.current["last_tool"] = name
-        self.studio.activity.note(f"On his own: used {name}", "autopilot")
+        self.studio.activity.note(
+            f"On his own: used {name.split('__')[-1]}", "autopilot"
+        )
         self.journal(
             "tool", run_id=run_id, tool=name, ok=not str(result).startswith("ERROR")
         )

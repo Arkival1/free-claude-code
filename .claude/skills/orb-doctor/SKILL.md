@@ -77,12 +77,20 @@ commit it as the baseline, edit there, and ship with the `jarvis-release` skill.
 | Windows blocked a .bat | Smart App Control / mark of the web | tell the owner to Unblock in Properties or use curl; never to turn SAC off |
 | A link he sent was "looked up" instead of opened, or he never scrolls | JARVIS older than 3.12 (no `browser_open`/`browser_scroll`) | `jarvis_status` version; JARVIS 3.12 `browser_*` tools work HIS window (public https only); a link adds them to the offered tools (`LINK_TOOLS` in `brain.py`) |
 | "ask the owner first" for Send/Post/Sign in although he said yes | the yes was not a plain yes to a question that named the button | FCC `owner_words.approves_risky` (yes at the start, no "no/wait/don't", last reply asked with '?'); the grant lasts the owner's turn only (`_grant_owner`) |
-| He refuses Buy/Pay/Donate/Checkout even when told | the owner's rule (2026-12-17), never a bug | JARVIS `jarvis_browser.NEVER_WORDS` / `MONEY_PATH`; do not loosen |
+| He refuses Buy/Pay/Donate/Checkout even when told | the owner's rule (2026-12-17), never a bug | JARVIS `owner_rules.NEVER_WORDS` (his window, and since 3.12.3 clicks and Enter in every app) / `jarvis_browser.MONEY_PATH`; do not loosen |
 | "The owner's browser is his right now" | "JARVIS may use my browser" off, or JARVIS started without FCC's key | Orb gear switch (`/orb/api/web`, owner token); key `~/.fcc/orb_grant.key` read by JARVIS (`JARVIS_ORB_KEY_FILE`) |
 | He doesn't see the screen / no red Live light | Live view off, a model without pictures, or JARVIS < 3.12 (`desktop_screen_live`) | Orb gear or gold orb right-click (`/orb/api/live_view`); `brain._live_look`; a password manager in front sends no picture |
+| He says a deleted or finished study is "running at step N" | his step notes ("Steps on his own <run id>") read as memories (JARVIS < 3.12.3) | JARVIS `memory_vault` `STEP_TITLES`, `set_aside._forget_steps`; what a new chat gets: `memory_resume` and the brain's `_studies_now` |
+| The Activity feed holds one line again and again | FCC asks JARVIS on a timer, and JARVIS posts every call | JARVIS `server.py` `feed_line` (silent when the Orb runs him); `autopilot.step`, `ASIDE_READ_SECONDS` |
 
 ## Common mistakes
 - Diagnosing from FCC alone: half the bugs are JARVIS-side or name drift. Always pass a JARVIS.
 - Trusting "tests pass": the doctor's live check and `orb-sim` catch what unit tests with fakes miss.
+- Checking the Orb's window on another port without `"fcc_url": "http://127.0.0.1:<port>"` in JARVIS's config: he
+  reports to 8082, so his cards and "Used ..." lines never reach the window you look at (this hid a feed bug in 6.15.1).
+- Reading the Activity feed as the model's doing. Lines at even distances (every 30 s) are a timer in FCC calling
+  JARVIS. What the model called is in the chat ("Used: ...") and in the "Thinking... used ..." line.
+- Fixing from a screenshot before replaying it. Make the same studies, press the same buttons, and compare every part
+  of the picture (list, cards, feed, reply) with what you get.
 - Changing the owner's rules to make a check pass: advice-only AI helpers, owner token for installs and
   settings, autopilot never installs, protected apps and password boxes are never touched.

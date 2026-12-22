@@ -79,6 +79,11 @@ class ActivityBoard:
             self._trim(now)
             return key
 
+    def remove(self, task_id: str) -> None:
+        """Take a card away now: what it was about is gone (a deleted study)."""
+        with self._lock:
+            self._tasks.pop(_text(task_id, 64), None)
+
     def snapshot(self) -> dict[str, Any]:
         now = self._clock()
         with self._lock:

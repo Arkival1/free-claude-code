@@ -2089,10 +2089,11 @@ class OrbBrain:
             )
 
         running, aside = listed("running"), listed("set_aside")
-        if not running and not aside:
-            return ""
         lines = ["## Studies and projects right now (newer than any note above)"]
-        lines.append(f"Running: {running or 'none'}")
+        lines.append(f"In progress: {running or 'none'}")
         if aside:
-            lines.append(f"Set aside by the owner, not running: {aside}")
+            lines.append(f"Set aside by the owner, not in progress: {aside}")
+        lines.append(
+            "Any other study a note calls running or at some step was finished or deleted."
+        )
         return "\n".join(lines)

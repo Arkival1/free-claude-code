@@ -46,3 +46,12 @@ def test_feed_keeps_recent_actions_and_ignores_bad_values():
         key.startswith("fcc-") and task["status"] == "running" and task["step"] is None
     )
     assert task["percent"] == 100.0 and overall(task) == 100.0
+
+
+def test_a_card_can_be_taken_away():
+    board = ActivityBoard()
+    board.update("wf-1", title="Research: Cafe website colours", status="stale")
+    board.update("wf-2", title="Research: Godot tilemaps")
+    board.remove("wf-1")
+    board.remove("wf-9")  # not there: nothing happens
+    assert [t["id"] for t in board.snapshot()["tasks"]] == ["wf-2"]
