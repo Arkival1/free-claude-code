@@ -340,6 +340,19 @@ def test_a_skill_he_already_has_stays_as_it_is(orb):
     assert again["skills_added"] == [] and "nothing changed" in again["next"]
 
 
+def test_a_skill_gets_the_name_the_app_would_give_it(orb):
+    """The same rules as JARVIS Custom Files, so "you already have it" is right. Windows has no folder called con."""
+    pack = {
+        "a/SKILL.md": "---\nname: Café Report\ndescription: d\n---\nGo.",
+        "con/SKILL.md": "---\ndescription: d\n---\nGo.",
+    }
+    installer = orb.make({"acme/skills": pack})
+    out = installer.install(
+        installer.check("https://github.com/acme/skills")["plan_id"]
+    )
+    assert out["skills_added"] == ["cafe-report", "con-skill"]
+
+
 def test_the_same_skill_twice_in_one_pack_goes_in_once(orb):
     pack = {"skills/pdf/SKILL.md": PDF, ".claude/skills/pdf/SKILL.md": PDF}
     installer = orb.make({"acme/skills": pack})

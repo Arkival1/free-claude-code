@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 import zipfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -162,11 +163,15 @@ def skill_name(text: str, folder: str) -> str:
     """The name JARVIS and Pi know a skill by: the one in its SKILL.md, else its folder's."""
     top = re.match(r"\ufeff?---\s*\n(.*?)\n---", text, re.S)
     said = re.search(r"^name:(.*)$", top[1], re.M) if top else None
-    names = (
-        re.sub(r"[^a-z0-9]+", "-", n.casefold()).strip("-")[:64].strip("-")
+    plain = (
+        unicodedata.normalize("NFKD", n).encode("ascii", "ignore").decode().casefold()
         for n in (said[1] if said else "", folder)
     )
-    return next(filter(None, names), "")
+    names = (re.sub(r"[^a-z0-9]+", "-", n).strip("-")[:64].strip("-") for n in plain)
+    name = next(filter(None, names), "")
+    # Windows keeps these names for devices: no folder can have one.
+    device = re.fullmatch(r"con|prn|aux|nul|com\d|lpt\d", name)
+    return f"{name}-skill" if device else name
 
 
 def _in_a_skill(path: Path) -> bool:
