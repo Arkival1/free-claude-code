@@ -450,16 +450,15 @@ def website_words(text: str, last_reply: str = "") -> WebsiteWords:
         return WebsiteWords(chat=named, stop=stop, only_read=True)
     asked, sites = _asked(last_reply or "")
     yes = bool(asked) and says_yes(_BUT_NOT.sub("", said))
-    if not allowed and asked == "use" and yes:
-        allowed = sites
+    finds = THIS in allowed and bool(_FINDS.search(said))
+    this_one = allowed == (THIS,) and not finds
+    if asked == "use" and (this_one or (yes and not allowed)):
+        allowed = sites  # the one JARVIS asked about
     if allowed:
         if _ONCE.search(said):
             return WebsiteWords(now=allowed, stop=stop)
         return WebsiteWords(
-            chat=allowed,
-            stop=stop,
-            always=bool(_ALWAYS.search(said)),
-            finds=THIS in allowed and bool(_FINDS.search(said)),
+            chat=allowed, stop=stop, always=bool(_ALWAYS.search(said)), finds=finds
         )
     now = _said(_CAN_YOU_USE, said, talk)
     if not now and asked == "press" and yes:

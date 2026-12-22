@@ -133,6 +133,35 @@ def test_his_yes_to_may_i_use(yes: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "said",
+    [
+        "you can use this website",
+        "yes you can use this website",
+        "you can use the site",
+        "ok use the website sir",
+    ],
+)
+def test_this_website_is_the_one_he_asked_about(said: str) -> None:
+    """His window may show another one by now: he looked with Google after he was refused."""
+    asked = "I looked with Google, sir. May I use ikea.com?"
+    assert website_words(said, asked).chat == ("ikea.com",)
+    assert website_words(said, "May I use ikea.com or ebay.com?").chat == (
+        "ikea.com",
+        "ebay.com",
+    )
+    assert website_words(said, "It opens at nine.").chat == (THIS,)
+    assert website_words(said, "Can I use this website, sir?").chat == (THIS,)
+
+
+def test_the_website_he_still_has_to_find_is_not_the_one_he_asked_about() -> None:
+    for said in (
+        "find another lamp shop and use their website",
+        "no, search for a cheaper shop and you can use the website",
+    ):
+        assert website_words(said, MAY_I).chat == (THIS,), said
+
+
+@pytest.mark.parametrize(
     "asked,said",
     [
         # as a small model puts it in its own words

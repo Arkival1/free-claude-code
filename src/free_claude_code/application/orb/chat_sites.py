@@ -16,8 +16,10 @@ from .website_words import ANY, THIS, WebsiteWords, sites_in, website_words
 ONLY_READ = "-"  # "only read": then his own list doesn't count in this chat either
 WHERE = 'the Orb\'s settings (the gear), under "Websites he may always use"'
 # Tools that show one page: its address is what "this website" means next.
-_PAGE_TOOLS = re.compile(r"(?:browser_\w+|web_(?:open|click|read|back)|website_read)")
+PAGE_TOOLS = re.compile(r"(?:browser_\w+|web_(?:open|click|read|back)|website_read)")
+# His own words (JARVIS's web_rules.py and jarvis_browser.py): he was refused, and a page he only reads.
 _REFUSED = re.compile(r"\bOn ((?:[\w-]+\.)+[a-z]{2,}|localhost) JARVIS only reads")
+ONLY_READS_HERE = "You only read here"
 
 
 def _name(site: str) -> str:
@@ -28,7 +30,7 @@ def _name(site: str) -> str:
     return parts[-2] if len(parts) > 1 else site
 
 
-def _told(answer: str) -> dict[str, Any]:
+def told(answer: str) -> dict[str, Any]:
     """What a tool of JARVIS says itself: {"ok": true, "result": {...}} or {"ok": false, "error": "..."}.
     Only these fields count: a page's words can look like anything."""
     try:
@@ -45,7 +47,7 @@ def _told(answer: str) -> dict[str, Any]:
 
 def this_site(answer: str) -> str:
     """Which website "this website" turned out to be: JARVIS says it when the answer ends."""
-    said = _told(answer).get("this_site")
+    said = told(answer).get("this_site")
     return said if isinstance(said, str) else ""
 
 
@@ -59,6 +61,7 @@ class ChatSites:
         self.chat: list[str] = []  # what he may use in this chat
         self.only_read = False  # he said "only read"
         self.page = ""  # the website JARVIS was on in his last answer
+        self.refused = ""  # one he wanted to use there, but could only read
         self.said = WebsiteWords()  # what the last message said
         self._tell = ""
 
@@ -67,7 +70,7 @@ class ChatSites:
     ) -> list[str]:
         """The owner's message: the websites JARVIS may use for this answer. always: the owner's own list."""
         said = self.said = website_words(text, last_reply)
-        page, self.page = self.page, ""
+        page, self.page, self.refused = self.refused or self.page, "", ""
         self._tell = ""
         if said.only_read:
             self.chat, self.only_read = [], True
@@ -93,17 +96,19 @@ class ChatSites:
 
     def seen(self, tool: str, result: str) -> None:
         """A tool's answer: the page JARVIS is on now."""
-        shows_page = bool(_PAGE_TOOLS.fullmatch(tool.split("__")[-1]))
+        shows_page = bool(PAGE_TOOLS.fullmatch(tool.split("__")[-1]))
         if not shows_page and "JARVIS only reads" not in result[:600]:
             return  # most tools have nothing to do with websites
-        said = _told(result)
+        said = told(result)
         if refused := _REFUSED.search(str(said.get("error", ""))):
-            self.page = refused[1]
+            self.refused = refused[1]
         elif shows_page:
             address = said.get("url") or said.get("address") or said.get("opened")
             for site in sites_in(str(address)):
                 if site != "localhost":  # on this PC he only opens his own Library
                     self.page = site
+            if ONLY_READS_HERE in str(said.get("next")):
+                self.refused = ""  # he went on: not just a look at Google
 
     def answered(self, site: str) -> None:
         """The answer is over. site: the website "this website" turned out to be, if he used it."""

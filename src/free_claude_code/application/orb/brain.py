@@ -22,6 +22,7 @@ import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
 from .chat_sites import ChatSites, this_site
+from .circles import CIRCLE, Circles
 from .owner_words import (
     approves_risky,
     grant_key,
@@ -905,6 +906,7 @@ class OrbBrain:
         # for always in the settings.
         self.sites = ChatSites()
         self.web_sites: list[str] = []
+        self._circles = Circles()
         self.free_other = True  # switching Magnitude/LM Studio frees the other's memory
         self.toolbox = toolbox
         self.skills = skills
@@ -1345,6 +1347,7 @@ class OrbBrain:
             }
         started = time.monotonic()
         searched: list[tuple[str, set[str]]] = []
+        self._circles = Circles()
         self.progress = {
             "started": time.time(),
             "effort": level,
@@ -1430,6 +1433,7 @@ class OrbBrain:
                 else:
                     self.progress["last_tool"] = name
                     self.history.append(self._run_call(call, reply))
+                    stuck = stuck or self._circles.steps >= CIRCLE
             if self._seen:
                 drop_old_images(self.history)
                 self.history.append(screen_message(self._seen))
@@ -1438,7 +1442,9 @@ class OrbBrain:
                 live
             ):  # a step that brought no picture of its own: look at the screen again
                 self._live_look(force=False)
-            reply.compacted = self._make_room() or reply.compacted
+            if self._make_room():
+                reply.compacted = True
+                self._circles = Circles()  # a page he read before may be gone now
             if stuck:
                 break
         else:  # every step used, no loop: ask for a full report, not a 4-line one
@@ -1927,6 +1933,7 @@ class OrbBrain:
             else:
                 result = self._call_tool(name, arguments)
                 self.sites.seen(name, result)
+                result = self._circles.answer(name, arguments, result)
         except (ValueError, TypeError) as exc:
             result = f"ERROR: the arguments for {name} were not valid JSON ({exc})."
         reply.tools_used.append(name)

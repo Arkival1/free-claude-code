@@ -24,10 +24,9 @@ REFUSED = json.dumps(
 )
 
 
-def page(url: str) -> str:
-    return json.dumps(
-        {"ok": True, "result": {"title": "A page", "url": url, "text": "Hello"}}
-    )
+def page(url: str, **more: str) -> str:
+    result = {"title": "A page", "url": url, "text": "Hello", **more}
+    return json.dumps({"ok": True, "result": result})
 
 
 # ---------------------------------------------------------------- what is kept
@@ -77,6 +76,25 @@ def test_this_website_is_the_page_he_was_on(tool: str, result: str) -> None:
     assert sites.hear("and the lamp?") == ["ikea.com"]
 
 
+def test_a_search_after_the_refusal_is_not_this_website() -> None:
+    """He only reads in the shop, so he looked with Google, as he is told to (a real small model, 2026-12-22)."""
+    sites = ChatSites()
+    sites.seen("browser_type", REFUSED)
+    sites.seen("browser_open", page("https://www.google.com/search?q=red+lamp"))
+    sites.seen("web_open", page("https://www.lamps.example/"))  # in the background
+    assert sites.hear("you can use this website") == ["ikea.com"]
+
+
+def test_another_website_he_only_reads_is_this_website_now() -> None:
+    sites = ChatSites()
+    sites.seen("browser_type", REFUSED)
+    reads = "You only read here (the owner's rule): browser_click(n) opens a link."
+    sites.seen("browser_open", page("https://www.bbc.co.uk/news", next=reads))
+    assert sites.hear("you can use this website") == ["bbc.co.uk"]
+    sites.seen("browser_open", page("https://www.reddit.com/"))
+    assert sites.hear("you can use this website")[-1] == "reddit.com"
+
+
 def test_this_website_can_be_one_on_his_pc() -> None:
     sites = ChatSites()
     sites.seen("browser_open", page("https://www.bbc.co.uk/news"))
@@ -99,10 +117,14 @@ def test_a_website_he_still_has_to_find() -> None:
 
 def test_the_page_of_an_older_answer_is_not_this_website() -> None:
     """By now he may well be looking at something else, in his own browser."""
-    sites = ChatSites()
-    sites.seen("browser_open", page("https://www.bbc.co.uk/news"))
-    assert sites.hear("what time is it") == []
-    assert sites.hear("you can use this website") == ["?"]
+    for tool, result in (
+        ("browser_open", page("https://www.bbc.co.uk/news")),
+        ("browser_type", REFUSED),
+    ):
+        sites = ChatSites()
+        sites.seen(tool, result)
+        assert sites.hear("what time is it") == []
+        assert sites.hear("you can use this website") == ["?"]
 
 
 def test_a_page_can_not_say_which_website_it_is() -> None:
