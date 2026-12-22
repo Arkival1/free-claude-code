@@ -663,6 +663,152 @@ def test_live_view_never_reaches_the_advisor() -> None:
     assert asked and all("data:image" not in q for q in asked)
 
 
+@pytest.mark.parametrize(
+    "asked,said,counts",
+    [
+        # As a real small model asked it, and the owner's own ways to say yes to that.
+        (
+            'I see the "Join" button on the right. Shall I press it for you?',
+            "join it",
+            True,
+        ),
+        (
+            'I see the "Join" button on the right. Shall I press it for you?',
+            "yes",
+            True,
+        ),
+        ("There is a Follow button. Do you want me to do that?", "ok", True),
+        ('I see a "Like" button. Shall I press it?', "yes", True),
+        ("Shall I follow them?", "follow them", True),
+        ("Shall I join r/godot?", "Join it please", True),
+        ("Shall I press Delete?", "delete that", True),
+        ("Shall I press Upvote?", "ok upvote it", True),
+        ("Shall I press Like?", "like it", True),
+        ("Shall I press Report?", "report him", True),
+        ("Shall I press Subscribe?", "subscribe to them", True),
+        ("Shall I press Send?", "click it", True),
+        # Not a yes to it.
+        ("Shall I press Delete?", "join it", False),
+        ("Would you like me to press Delete?", "like it", False),
+        ("I can't share it here. Shall I press Delete?", "share it", False),
+        ("There is a Join button. Shall I read you the rules first?", "yes", False),
+        ("Shall I press Delete?", "share it", False),
+        ("Shall I press Post?", "like it", False),
+        ("Shall I press Leave?", "leave it", False),
+        (
+            "I joined r/godot. The page has a list. Shall I open it for you?",
+            "yes",
+            False,
+        ),
+        ("There is a Join button. It is on the right. Shall I press it?", "yes", False),
+        ("Shall I press Delete?", "leave it", False),
+        ("Shall I press Post?", "like it, but make it shorter", False),
+        ("Shall I press Join?", "don't join it", False),
+        ("Shall I join r/godot?", "join them both in one picture", False),
+        ("Shall I press Post?", "post ideas for tomorrow", False),
+        ("I see a Join button.", "join it", False),  # an order is no yes to a question
+    ],
+)
+def test_ways_to_say_yes_to_pressing(asked: str, said: str, counts: bool) -> None:
+    assert approves_risky(said, asked) is counts
+
+
+# Buttons JARVIS asks about first (his owner_rules.py), besides the everyday ones.
+ALSO_ASKED = [
+    "Leave",
+    "Leave community",
+    "Leave r/godot",
+    "Joined",
+    "Quote",
+    "Mute u/spam",
+    "Unmute @sam",
+    "Accept",
+    "Accept invite",
+    "Confirm",
+    "Confirm booking",
+    "Log out",
+    "Logout",
+    "Sign out",
+    "sign-in",
+    "Unblock",
+    "Unfriend",
+    "Unsubscribe",
+    "Remove",
+    "Remove follower",
+    "Submit",
+    "Invite",
+    "Request to join",
+    "Send_message",
+    "Add as friend",
+    "Approve",
+    "Reserve",
+    "Give Award",
+    "Restrict",
+    "Ban",
+    "Endorse",
+    "Deactivate",
+    "Requested",
+    "Going",
+    "Interested",
+    "Love",
+    "Care",
+    "Haha",
+    "Wow",
+    "Sad",
+    "Angry",
+    "Book",
+    "Book now",
+    "Easy apply",
+    "Apply now",
+    "Shut down",
+    "Restart",
+    "Update and restart",
+    "Empty Recycle Bin",
+]
+
+
+@pytest.mark.parametrize("button", ALSO_ASKED)
+def test_a_yes_to_every_button_he_asks_about(button: str) -> None:
+    """Also when he asks before he tries: then no tool of his has said yet what to ask."""
+    for asked in (
+        f"Shall I press {button}?",
+        f'I see the "{button}" button. Shall I press it?',
+    ):
+        assert approves_risky("yes", asked), asked
+        assert not approves_risky("yes", asked.replace("?", ".")), asked
+
+
+@pytest.mark.parametrize(
+    "asked,counts",
+    [
+        ("Shall I leave r/godot?", True),
+        ("Do you want me to leave the community?", True),
+        ("Shall I mute him?", True),
+        ("Shall I accept the friend request?", True),
+        ("Shall I log you out?", True),
+        ("Shall I submit the form?", True),
+        ("Shall I restart your PC?", True),
+        ("Shall I shut the computer down?", True),
+        ("Shall I empty the Recycle Bin?", True),
+        ("Shall I restart the game?", False),
+        ("Would you love to see more?", False),
+        ("Shall I click on the one about going to Rome?", False),
+        ("Shall I press Back, or are you interested in this one?", False),
+        ("Shall I leave it at that?", False),
+        ("Shall I leave the page open?", False),
+        ("Shall I mute the video?", False),
+        ("Shall I accept only the necessary cookies?", False),
+        ("Shall I press Next?", False),
+        ("Would you like a button there?", False),
+        ("Would you like the red button bigger? I can do it.", False),
+        ("Shall I remove the line from your note?", False),
+        ("I left the group. Shall I press on with the list?", False),
+    ],
+)
+def test_a_yes_in_other_words(asked: str, counts: bool) -> None:
+    assert approves_risky("yes", asked) is counts
+
+
 # ---------------------------------------------------------------- generated
 
 

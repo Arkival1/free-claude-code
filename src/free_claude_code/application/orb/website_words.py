@@ -15,7 +15,7 @@ import difflib
 import re
 from dataclasses import dataclass
 
-from .owner_words import asks_risky, says_yes
+from .owner_words import asks_risky, questions_in, says_yes
 
 # "this website" and nothing says which: JARVIS takes the first one he works on, and no other.
 THIS = "?"
@@ -449,7 +449,9 @@ def website_words(text: str, last_reply: str = "") -> WebsiteWords:
         named = tuple(s for s in allowed if s not in (THIS, ANY))
         return WebsiteWords(chat=named, stop=stop, only_read=True)
     asked, sites = _asked(last_reply or "")
-    yes = bool(asked) and says_yes(_BUT_NOT.sub("", said))
+    yes = bool(asked) and says_yes(
+        _BUT_NOT.sub("", said), questions_in(last_reply or "")
+    )
     finds = THIS in allowed and bool(_FINDS.search(said))
     this_one = allowed == (THIS,) and not finds
     if asked == "use" and (this_one or (yes and not allowed)):

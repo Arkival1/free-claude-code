@@ -8,6 +8,7 @@
   the model, so the model can never give itself a permission.
 """
 
+import itertools
 import os
 import re
 import secrets
@@ -33,14 +34,22 @@ ASK_WORDS = (
     "upload",
 )
 _ASK = re.compile(
-    r"\b(" + "|".join(w.replace(" ", " ?") for w in ASK_WORDS) + r")\b", re.I
+    r"\b(" + "|".join(w.replace(" ", "[ -]?") for w in ASK_WORDS) + r")\b", re.I
 )
 _YES = re.compile(
     r"^\s*(?:(?:ye+(?:a+h?s?|s+|p|h)?|ya+h?|yup|yh|sure|ok|okay|alright|absolutely|of course|go ahead|go for it|do it|"
     r"use it|send it|post it|press it|confirm(?:ed)?|approved?|please do|y|(?:i )?allow(?:ed)?(?: it)?|"
     r"(?:permission )?granted|(?:you're|you are|ur|u r) allowed)\b"
     # "you can" and nothing more ("you can use python" is about something else)
-    r"|(?:you|u) (?:can|may)(?: (?:do|use|press|click|send|post|join|like|follow|delete) (?:it|that|them))?\W*$)",
+    r"|(?:you|u) (?:can|may)(?: (?:do|use|press|click|send|post|join|like|follow|delete) (?:it|that|them))?\W*$"
+    r"|(?:click|tap|hit) (?:it|that)\b)",
+    re.I,
+)
+# "join it": a yes to "Shall I press Join?" and to nothing else ("leave it" can also mean: don't).
+_OWN_WORD = re.compile(
+    r"^\s*(join|(?:un)?follow|(?:un)?like|(?:up|down)vote|share|re-?post|retweet|delete|remove|submit|publish|accept|"
+    r"approve|(?:un)?block|(?:un)?mute|report|subscribe) (?:to )?(?:it|that|this|them|him|her)"
+    r"(?:,? (?:now|then|please|pls|thanks|for me|sir|jarvis))*\W*$",
     re.I,
 )
 _NOT = re.compile(r"\b(no|nope|not|don'?t|do not|stop|wait|cancel|never)\b", re.I)
@@ -82,36 +91,71 @@ def same_page(address: str, links: list[str]) -> bool:
     return bool(page) and any(page == _page(link) for link in links)
 
 
-def says_yes(text: str) -> bool:
-    """A plain yes: no "no", "don't" or "wait" in it."""
-    return bool(_YES.search(text)) and not _NOT.search(text)
+def says_yes(text: str, question: str = "") -> bool:
+    """A plain yes: no "no", "don't" or "wait" in it. Or the question's own word: "join it"."""
+    if _NOT.search(text):
+        return False
+    if own := _OWN_WORD.match(text):
+        question = re.sub(r"\b(?:you|you'd) like\b", "", question, flags=re.I)
+        return bool(re.search(rf"\b{own[1]}", question, re.I))
+    return bool(_YES.search(text))
 
 
 # Joining, following, liking, voting: others see it, so JARVIS asks first (his 3.14). These are everyday
 # words too ("Would you like...", "Shall I follow the link?"), so they count only in his question.
 _SOCIAL = r"(?:join|(?:un)?follow|(?:dis|un)?like|(?:(?:up|down)[ -]?)?vote|react|re-?post|retweet|connect|block|report)"
+# Other buttons he asks about: more everyday words, so only as a button's name or about somebody.
+_BUTTON = (
+    rf"(?:{_SOCIAL}|joined|leave|quote|(?:un)?mute|unblock|accept|approve|confirm|remove|submit|invite|reserve"
+    r"|request to join|award)"
+)
+# And these only when nothing stands between "press" and the name.
+_NAME = (
+    r"(?:requested|going|interested|love|care|haha|wow|sad|angry|book|(?:easy )?apply|endorse|deactivate|"
+    r"restrict|(?:un)?ban|(?:update and )?(?:restart|shut ?down))"
+)
 _ASK_SOCIAL = re.compile(
-    rf"\b(?:press|click|tap|hit)\b[^?]{{0,40}}\b{_SOCIAL}\b"
+    rf"\b(?:press|click|tap|hit)\b[^?]{{0,40}}\b{_BUTTON}\b"
+    rf"|\b{_BUTTON}\b(?! (?:an?|the|your|my|this|that)\b)[^.?!]{{0,25}}\bbutton\b"
+    rf"|\b(?:press|click|tap|hit)\W+(?:(?:on|the)\W+){{0,2}}{_NAME}\b"
+    rf"|\b{_NAME}\b(?: now)?\W{{0,2}} button\b"
+    r"|\b(?:restart|shut)\b[^?]{0,25}\b(?:pc|computer|laptop|windows|device)\b|\bempty\b[^?]{0,20}\b(?:bin|trash)\b"
+    r"|\bleave (?:r/|the (?:community|group|server|channel|subreddit)\b)"
+    r"|\bmute (?:u/|r/|@|(?:them|him|her)\b)"
+    r"|\baccept (?:(?:the|their|his|her|this) )?(?:friend |follow )?(?:request|invit)"
+    r"|\b(?:log|sign)[ -]?(?:you )?out\b|\bsubmit (?:it|this|the form)\b|\bun(?:subscribe|friend)\b"
     r"|\b(?:(?:up|down)[ -]?vote|re-?post|retweet)\b|\bjoin\b"
     r"|\b(?:un)?follow\b(?! (?:the|that|this|a|your|up)\b)"
     r"|(?<!you )(?<!you'd )\blike (?:it|this|that|the|his|her|their)\b"
     r"|\badd\b[^?]{1,40}\bfriend\b",
     re.I,
 )
+# "I see the Join button. Shall I press it?": the sentence before says what "it" is.
+_PRESS_IT = re.compile(r"\b(?:press|click|tap|hit|do)\s+(?:it|that|this|so)\b", re.I)
+
+
+def questions_in(reply: str) -> str:
+    """Only the questions of an answer (and what "it" is in "Shall I press it?")."""
+    parts = re.split(r"(?<=[.!?])\s+|\n+", reply)
+    return " ".join(
+        f"{before} {part}" if _PRESS_IT.search(part) else part
+        for before, part in itertools.pairwise(["", *parts])
+        if part.rstrip("*_`\"')] ").endswith("?")
+    )
 
 
 def asks_risky(reply: str) -> bool:
     """Does JARVIS ask here about sending, posting, joining, liking, deleting, subscribing or signing in?"""
     if "?" not in reply:
         return False
-    parts = re.split(r"(?<=[.!?])\s+|\n+", reply)
-    questions = " ".join(p for p in parts if p.rstrip("*_`\"')] ").endswith("?"))
-    return bool(_ASK.search(reply) or _ASK_SOCIAL.search(questions))
+    reply = reply.replace("_", " ")  # "Send_message"
+    return bool(_ASK.search(reply) or _ASK_SOCIAL.search(questions_in(reply)))
 
 
 def approves_risky(owner_text: str, last_reply: str) -> bool:
     """A plain yes to JARVIS's last answer, which asked about pressing something of that kind."""
-    return says_yes(str(owner_text or "")) and asks_risky(str(last_reply or ""))
+    reply = str(last_reply or "")
+    return says_yes(str(owner_text or ""), questions_in(reply)) and asks_risky(reply)
 
 
 def grant_key() -> str:

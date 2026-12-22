@@ -13,6 +13,30 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.17: on websites JARVIS only reads, unless you tell him he can use one.
+- Any website: he opens it, scrolls, reads and follows links. He presses no
+  other buttons and types nothing there.
+- Reddit, Instagram, Facebook and sites like them, and search engines: he also
+  searches, goes to communities, sorts and opens posts.
+- Send him there in your own words: "go on ig", "open facebook", "search up
+  blender on reddit", "find a community about my laptop", "check insta".
+- Another website: say "you can use this website" (or its name), or yes when he
+  asks "May I use ...?". That holds for this chat. "Only read again" takes it
+  back, and so does New chat.
+- "Click the pricing tab" or "type ... in the search box" is enough for that
+  one job.
+- For always: press the gear, "Websites he may always use" (* means every
+  website). That list also counts in Pi and in LM Studio's own chat.
+- The same rule holds in your own browser with the mouse and the keyboard.
+- As before he never buys or pays, never types passwords, and asks before he
+  sends, posts, joins, follows, likes, deletes or signs in.
+- Your yes counts every time. His question ("Shall I press Join?") now always
+  stands in his answer, also when the model forgets to ask it.
+- "Next page" again and again, back twice, three boxes further: he can do that
+  now. When nothing on a page changes any more he stops and answers you.
+Needs JARVIS 3.14 (its own download). To check it on your PC: START_JARVIS.bat
+in the JARVIS folder, 4 (TEST BROWSER).
+
 New in 6.16: JARVIS uses the skills you give him.
 - A skill is a small text with your steps for a job. You add them in the new
   JARVIS Custom Files app (it comes with JARVIS 3.13, its own download). In the

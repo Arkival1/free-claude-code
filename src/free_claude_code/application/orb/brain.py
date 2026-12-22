@@ -21,6 +21,7 @@ from typing import Any, NamedTuple, Protocol
 import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
+from .ask_first import AskFirst
 from .chat_sites import ChatSites, this_site
 from .circles import CIRCLE, Circles
 from .owner_words import (
@@ -916,6 +917,7 @@ class OrbBrain:
         self.sites = ChatSites()
         self.web_sites: list[str] = []
         self._circles = Circles()
+        self._first = AskFirst()
         self.free_other = True  # switching Magnitude/LM Studio frees the other's memory
         self.toolbox = toolbox
         self.skills = skills
@@ -1205,7 +1207,10 @@ class OrbBrain:
         )
         risky = (
             RISKY_GRANT_SECONDS
-            if text is not None and approves_risky(text, last_reply)
+            if text is not None
+            and (
+                approves_risky(text, last_reply) or self._first.agreed(text, last_reply)
+            )
             else 0
         )
         allowed: dict[str, Any] = {
@@ -1357,6 +1362,7 @@ class OrbBrain:
         started = time.monotonic()
         searched: list[tuple[str, set[str]]] = []
         self._circles.begin()
+        self._first.begin()
         self.progress = {
             "started": time.time(),
             "effort": level,
@@ -1469,6 +1475,9 @@ class OrbBrain:
                 )
                 reply.text += "Ask me again, or in other words."
         self.progress = {}
+        if self._stop.is_set():
+            self._first.begin()  # he wants no more of it
+        reply.text = self._first.asked(reply.text)
         if not reply.text:
             reply.text = "Done." if reply.tools_used else "I have no answer for that."
         self.history.append({"role": "assistant", "content": reply.text})
@@ -1939,6 +1948,7 @@ class OrbBrain:
             else:
                 result = self._call_tool(name, arguments)
                 self.sites.seen(name, result)
+                self._first.seen(result)
                 result = self._circles.answer(name, arguments, result)
         except (ValueError, TypeError) as exc:
             result = f"ERROR: the arguments for {name} were not valid JSON ({exc})."

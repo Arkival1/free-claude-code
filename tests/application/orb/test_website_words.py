@@ -518,6 +518,17 @@ def test_a_yes_to_joining_liking_and_following(asked: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "said,allowed",
+    [("join it", ("kde.org",)), ("yes", ("kde.org",)), ("leave it", ())],
+)
+def test_the_buttons_own_word_is_a_yes_for_the_website_too(
+    said: str, allowed: tuple[str, ...]
+) -> None:
+    asked = "On kde.org there is a Join button. Shall I press Join?"
+    assert website_words(said, asked).now == allowed
+
+
+@pytest.mark.parametrize(
     "asked",
     [
         "Would you like me to read more?",

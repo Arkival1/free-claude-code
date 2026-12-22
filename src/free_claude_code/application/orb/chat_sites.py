@@ -31,8 +31,8 @@ def _name(site: str) -> str:
 
 
 def told(answer: str) -> dict[str, Any]:
-    """What a tool of JARVIS says itself: {"ok": true, "result": {...}} or {"ok": false, "error": "..."}.
-    Only these fields count: a page's words can look like anything."""
+    """What a tool of JARVIS says itself: {"ok": true, "result": {...}} or {"ok": false, "error": "...",
+    "ask_the_owner": "..."}. Only these fields count: a page's words can look like anything."""
     try:
         said, _ = json.JSONDecoder().raw_decode(answer.lstrip())
     except ValueError, RecursionError:
@@ -40,7 +40,11 @@ def told(answer: str) -> dict[str, Any]:
     if not isinstance(said, dict):
         return {}
     if said.get("ok") is False:
-        return {"error": str(said.get("error"))}
+        asks = said.get("ask_the_owner")
+        return {
+            "error": str(said.get("error")),
+            "ask_the_owner": asks if isinstance(asks, str) else "",
+        }
     result = said.get("result")
     return result if isinstance(result, dict) else {}
 
