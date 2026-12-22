@@ -25,6 +25,7 @@ from .servers import (
 )
 from .toolbox import McpToolbox
 from .voice import JarvisVoice
+from .website_words import clean_sites
 
 LOCAL_MODEL_PREFIXES = ("lmstudio/", "llamacpp/", "ollama/")
 
@@ -253,6 +254,7 @@ class OrbStudio:
         brain.live_view, brain.owner_browser = choice.live_view, choice.owner_browser
         brain.free_other = choice.free_other
         brain.auto_recall = choice.auto_recall
+        brain.web_sites = list(choice.web_sites)
         brain.set_thinking(choice.think)
         if choice.server in brain.servers and (
             choice.model or choice.server != brain.server
@@ -294,12 +296,13 @@ class OrbStudio:
             )
             self._freeing.start()
 
-    # ---------- JARVIS 3.12 on the web: Live view and the owner's browser (both on) ----------
-    def web_settings(self) -> dict[str, bool]:
+    # ---------- JARVIS on the web: Live view, the owner's browser (both on), the websites he may use ----------
+    def web_settings(self) -> dict[str, object]:
         brain = self.brain()
         return {
             "live_view": bool(getattr(brain, "live_view", True)),
             "owner_browser": bool(getattr(brain, "owner_browser", True)),
+            "web_sites": list(getattr(brain, "web_sites", [])),
         }
 
     def live_frame(self, force: bool = False) -> str | None:
@@ -309,14 +312,20 @@ class OrbStudio:
         return frame(force) if callable(frame) else None
 
     def set_web(
-        self, live_view: bool | None = None, owner_browser: bool | None = None
-    ) -> dict[str, bool]:
-        """The owner's switches, kept in ~/.fcc/orb_brain.json for the next start."""
+        self,
+        live_view: bool | None = None,
+        owner_browser: bool | None = None,
+        web_sites: list[str] | None = None,
+    ) -> dict[str, object]:
+        """The owner's switches and his list of websites, kept in ~/.fcc/orb_brain.json for the next start
+        (JARVIS reads the list there)."""
         brain = self.brain()
         if live_view is not None:
             brain.live_view = bool(live_view)
         if owner_browser is not None:
             brain.owner_browser = bool(owner_browser)
+        if web_sites is not None:
+            brain.web_sites = clean_sites(web_sites)
         self.remember()
         return self.web_settings()
 
@@ -355,6 +364,7 @@ class OrbStudio:
             owner_browser=brain.owner_browser,
             free_other=getattr(brain, "free_other", True),
             auto_recall=getattr(brain, "auto_recall", True),
+            web_sites=list(getattr(brain, "web_sites", [])),
         )
         if old is not None and old.as_json() == choice.as_json():
             return

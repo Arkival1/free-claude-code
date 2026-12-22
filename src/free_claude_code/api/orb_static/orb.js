@@ -625,12 +625,14 @@
   $("advisorModel").onchange = (e) => { store.set("advisorModel", e.target.value.trim()); sendAdvisor(); };
   sendPrivacy().then(sendAdvisor);
 
-  // ---------- web: Live view and "JARVIS may use my browser" (both on unless the owner turns them off) ----------
+  // ---------- web: Live view and "JARVIS may use my browser" (both on unless the owner turns them off),
+  // and the websites he may always use (on others he only reads) ----------
   function paintWeb(w) {
     if (!w || typeof w.live_view !== "boolean") return;   // an older FCC has no switches
     $("liveView").checked = w.live_view;
     $("ownerBrowser").checked = w.owner_browser !== false;
     $("liveDot").hidden = !w.live_view;
+    if (document.activeElement !== $("webSites")) $("webSites").value = (w.web_sites || []).join("\n");
   }
   async function sendWeb(change) {
     try { paintWeb(await api("/orb/api/web", change)); }
@@ -638,6 +640,16 @@
   }
   $("liveView").onchange = (e) => sendWeb({ live_view: e.target.checked });
   $("ownerBrowser").onchange = (e) => sendWeb({ owner_browser: e.target.checked });
+  $("webSites").onchange = async (e) => {
+    // One per line, or with commas; addresses may also stand side by side ("ikea.com ebay.com").
+    const typed = e.target.value.split(/[\n,;]+|\s+(?=\S*\.)|(?<=\.\S*)\s+/).map((s) => s.trim()).filter(Boolean);
+    const info = $("webSitesInfo");
+    try {
+      const w = await api("/orb/api/web", { web_sites: typed.slice(0, 200).map((s) => s.slice(0, 300)) });
+      paintWeb(w);
+      info.textContent = w.web_sites.length ? "Saved. He may always use: " + w.web_sites.join(", ") : "Saved. No website: he only reads.";
+    } catch (err) { info.textContent = err.message; }
+  };
   api("/orb/api/web").then(paintWeb).catch(() => {});
 
   // ---------- "Use my notes automatically" (auto-recall: on unless the owner turns it off) ----------

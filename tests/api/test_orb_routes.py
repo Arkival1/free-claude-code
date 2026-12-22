@@ -640,17 +640,51 @@ def test_web_switches_route_reads_and_changes_them():
     assert owner.get("/orb/api/web").json() == {
         "live_view": True,
         "owner_browser": True,
+        "web_sites": [],
     }  # the owner: "Turn everything on by default"
     changed = owner.post(
         "/orb/api/web", json={"live_view": False, "owner_browser": False}
     )
     assert changed.status_code == 200
-    assert changed.json() == {"live_view": False, "owner_browser": False}
+    assert changed.json() == {
+        "live_view": False,
+        "owner_browser": False,
+        "web_sites": [],
+    }
     assert brain.live_view is False and brain.owner_browser is False
     status = owner.get("/orb/api/status").json()
     assert status["live_view"] is False and status["owner_browser"] is False
     again = owner.post("/orb/api/web", json={"owner_browser": True}).json()
-    assert again == {"live_view": False, "owner_browser": True}  # one at a time
+    assert again == {
+        "live_view": False,
+        "owner_browser": True,
+        "web_sites": [],
+    }  # one at a time
+
+
+def test_the_websites_he_may_always_use():
+    """The owner (2026-12-22): "on webpages he can only read unless I tell him he can use the website"."""
+    app, brain = app_with_fake_brain()
+    owner = local_client(app)
+    typed = ["https://www.ikea.com/gb/en/", "amazon", "not a website"]
+    out = owner.post("/orb/api/web", json={"web_sites": typed})
+    assert out.status_code == 200
+    assert out.json()["web_sites"] == ["ikea.com", "amazon"]
+    assert owner.get("/orb/api/web").json()["web_sites"] == ["ikea.com", "amazon"]
+    assert brain.web_sites == ["ikea.com", "amazon"]
+    for bad in ("ikea.com", [7], ["x" * 301], ["a.com"] * 201):
+        sent = owner.post("/orb/api/web", json={"web_sites": bad})
+        assert sent.status_code == 422, bad
+    assert owner.post("/orb/api/web", json={"web_sites": []}).json()["web_sites"] == []
+
+
+def test_the_orb_page_tells_the_website_rule():
+    static = Path(__file__).resolve().parents[2] / "src/free_claude_code/api/orb_static"
+    page = " ".join((static / "orb.html").read_text(encoding="utf-8").split())
+    assert "Websites he may always use" in page and 'id="webSites"' in page
+    for words in ("Reddit", "Instagram", "Facebook", "only reads"):
+        assert words in page, words
+    assert "you can use this website" in page
 
 
 def test_recall_route_needs_the_owner_to_change():
@@ -724,6 +758,7 @@ def test_web_switches_need_the_owner_token():
         {"owner_browser": True},
         {"owner_browser": False},
         {"live_view": False},
+        {"web_sites": ["ikea.com"]},
     ):
         assert jarvis.post("/orb/api/web", json=body).status_code == 403
     wrong = jarvis.post(
@@ -740,7 +775,11 @@ def test_the_gold_orb_can_switch_live_view_without_the_token():
     gold = local_client(app, owner=False)  # the gold orb has no owner token
     off = gold.post("/orb/api/live_view", json={"live_view": False})
     assert off.status_code == 200
-    assert off.json() == {"live_view": False, "owner_browser": True}
+    assert off.json() == {
+        "live_view": False,
+        "owner_browser": True,
+        "web_sites": [],
+    }
     assert brain.live_view is False
     # ...but never the owner's browser, through this door or with a made-up field
     assert (
@@ -749,6 +788,8 @@ def test_the_gold_orb_can_switch_live_view_without_the_token():
         ).status_code
         == 422
     )
+    sites = {"live_view": True, "web_sites": ["ikea.com"]}
+    assert gold.post("/orb/api/live_view", json=sites).status_code == 422
     assert gold.post("/orb/api/live_view", json={}).status_code == 422
     assert brain.owner_browser is True and brain.live_view is False
     page = local_client(app, origin="https://evil.example", owner=False)
@@ -793,6 +834,7 @@ def test_every_element_the_orb_script_uses_is_on_the_page():
     assert {
         "liveView",
         "ownerBrowser",
+        "webSites",
         "liveDot",
         "autoRecall",
         "pilotCancel",

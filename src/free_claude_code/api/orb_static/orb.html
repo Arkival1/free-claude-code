@@ -66,7 +66,11 @@
     <label class="check"><input id="liveView" type="checkbox" checked> Live view: JARVIS sees your screen while you talk
       <small>A fresh picture goes with each message and step, only when the screen changed. It stays on this PC, goes only to the local model and is never saved.</small></label>
     <label class="check"><input id="ownerBrowser" type="checkbox" checked> JARVIS may use my browser
-      <small>He opens your links in your own browser and works the page with you. He never buys or pays, never types passwords or card numbers, and asks before he sends, posts, deletes or signs in.</small></label>
+      <small>He opens your links in your own browser and works it with your mouse and keyboard. He never buys or pays, never types passwords or card numbers, and asks before he sends, posts, deletes or signs in.</small></label>
+    <label>Websites he may always use
+      <textarea id="webSites" rows="2" maxlength="5000" spellcheck="false" placeholder="One per line, e.g. ikea.com"></textarea>
+      <small>On other websites JARVIS only reads. On Reddit, Instagram, Facebook and the like he also clicks, searches and goes to communities. For one chat just tell him "you can use this website", and "only read" to stop.</small></label>
+    <div id="webSitesInfo" class="hint" role="status"></div>
     <label class="check"><input id="autoRecall" type="checkbox" checked> Use my notes automatically
       <small>Before each answer JARVIS looks in your Obsidian notes and Database for what matches your message.</small></label>
     <label class="check"><input id="wakeWord" type="checkbox"> Only answer speech that starts with "Jarvis"

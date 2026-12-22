@@ -4,7 +4,7 @@ import asyncio
 import hmac
 import secrets
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -178,6 +178,10 @@ class OrbPrivacyPayload(BaseModel):
 class OrbWebPayload(BaseModel):
     live_view: bool | None = None
     owner_browser: bool | None = None
+    # The websites JARVIS may always use; on others he only reads.
+    web_sites: list[Annotated[str, Field(max_length=300)]] | None = Field(
+        default=None, max_length=200
+    )
 
 
 class OrbLiveViewPayload(BaseModel):
@@ -594,18 +598,22 @@ def orb_privacy(payload: OrbPrivacyPayload, request: Request) -> dict[str, objec
 
 @router.get("/orb/api/web")
 def orb_web(request: Request) -> dict[str, object]:
-    """Live view and "JARVIS may use my browser" (both on unless the owner turns them off)."""
+    """Live view, "JARVIS may use my browser" (both on unless the owner turns them off) and the
+    websites he may always use."""
     require_loopback_admin(request)
     return dict(orb_studio(request).web_settings())
 
 
 @router.post("/orb/api/web")
 def orb_set_web(payload: OrbWebPayload, request: Request) -> dict[str, object]:
-    """The Orb's settings panel: only the owner's orb window changes his browser switch."""
+    """The Orb's settings panel: only the owner's orb window changes his browser switch and his
+    list of websites."""
     require_owner(request)
     return dict(
         orb_studio(request).set_web(
-            live_view=payload.live_view, owner_browser=payload.owner_browser
+            live_view=payload.live_view,
+            owner_browser=payload.owner_browser,
+            web_sites=payload.web_sites,
         )
     )
 

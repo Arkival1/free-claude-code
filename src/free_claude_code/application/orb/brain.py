@@ -21,6 +21,7 @@ from typing import Any, NamedTuple, Protocol
 import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
+from .chat_sites import ChatSites, this_site
 from .owner_words import (
     approves_risky,
     grant_key,
@@ -900,6 +901,10 @@ class OrbBrain:
         # JARVIS 3.12 (the owner: "turn everything on"): he may use the owner's browser, and sees the screen
         self.owner_browser = True
         self.live_view = True
+        # On websites he only reads (JARVIS 3.14), until the owner says he may use one: in this chat, or
+        # for always in the settings.
+        self.sites = ChatSites()
+        self.web_sites: list[str] = []
         self.free_other = True  # switching Magnitude/LM Studio frees the other's memory
         self.toolbox = toolbox
         self.skills = skills
@@ -1192,15 +1197,26 @@ class OrbBrain:
             if text is not None and approves_risky(text, last_reply)
             else 0
         )
-        with contextlib.suppress(Exception):
-            self.toolbox.call(
-                tool,
-                {
-                    "browser_seconds": browser,
-                    "risky_seconds": risky,
-                    "key": grant_key(),
-                },
+        allowed: dict[str, Any] = {
+            "browser_seconds": browser,
+            "risky_seconds": risky,
+            "key": grant_key(),
+        }
+        if self._knows_websites(tool):
+            allowed["sites"] = (
+                []
+                if text is None
+                else self.sites.hear(text, last_reply, self.web_sites)
             )
+        with contextlib.suppress(Exception):
+            answer = self.toolbox.call(tool, allowed)
+            if text is None:
+                self.sites.answered(this_site(answer))
+
+    def _knows_websites(self, tool: str) -> bool:
+        """JARVIS 3.14 and later. An older one refuses the whole call for a field it doesn't know."""
+        found = next((t for t in self.toolbox.tools() if t.get("name") == tool), {})
+        return "sites" in ((found.get("inputSchema") or {}).get("properties") or {})
 
     def live_frame(self, force: bool) -> str | None:
         """Live view: a fresh picture of the owner's screen, if JARVIS says it changed (or force).
@@ -1263,7 +1279,7 @@ class OrbBrain:
         fits = self._fitting_tools(
             text, skip=[*(BACKGROUND_READERS if on_screen else ()), *mine]
         )
-        if has_link(text):
+        if self._uses_window(text):
             fits = [*fits, *LINK_TOOLS]
         steps = self._his_steps(skip=mine)
         offered = self._kit_offered(
@@ -1639,7 +1655,7 @@ class OrbBrain:
         studies = STUDY_TOOLS if about_study_change(text, self._last_reply()) else ()
         if self._kit:
             needed = [
-                *(LINK_TOOLS if has_link(text) else ()),
+                *(LINK_TOOLS if self._uses_window(text) else ()),
                 *((OWNER_BROWSER_TOOL,) if wants_own_browser(text) else ()),
                 *studies,
             ]
@@ -1657,6 +1673,12 @@ class OrbBrain:
                 limit=self.tool_limit,
             )
         ]
+
+    def _uses_window(self, text: str) -> bool:
+        """His own window's tools are needed: for the owner's link, or for a website the owner now
+        lets him use (in the owner's own browser he works with the mouse, so nothing is added there)."""
+        his = any(name.endswith(OWNER_BROWSER_TOOL) for name in self._kit)
+        return has_link(text) or (bool(self.sites.said.chat) and not his)
 
     def _hint_text(self, with_notes: bool = False) -> str:
         """The tool finder's picks for this message. A pick that is not offered says to load it
@@ -1689,6 +1711,7 @@ class OrbBrain:
                 self._remember(summary)
             self.history.clear()
             self.log.clear()
+            self.sites.clear()  # a website is for one chat
             # The new talk gets the memory note in its first message.
             self._memory_sent = ""
             if len(self._kit) > KIT_CAP:
@@ -1723,6 +1746,8 @@ class OrbBrain:
             parts.append(
                 "The owner sent a link: open it with browser_open, on his screen."
             )
+        if websites := self.sites.note():
+            parts.append(websites)
         if recall:  # last: next to the owner's words
             parts.append(f"{recall}\n{RECALL_USE}")
         if steps:
@@ -1896,6 +1921,7 @@ class OrbBrain:
                 result = self._load_tools(arguments.get("names"))
             else:
                 result = self._call_tool(name, arguments)
+                self.sites.seen(name, result)
         except (ValueError, TypeError) as exc:
             result = f"ERROR: the arguments for {name} were not valid JSON ({exc})."
         reply.tools_used.append(name)

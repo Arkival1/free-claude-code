@@ -550,6 +550,7 @@ def test_a_picked_magnitude_model_is_kept_for_the_next_start() -> None:
             "owner_browser": True,
             "free_other": True,
             "auto_recall": True,  # 6.15: "Use my notes automatically" (on by default)
+            "web_sites": [],  # 6.17: the websites JARVIS may always use
         }
     )
     brain = studio_for(fake).brain()  # FCC restarted
@@ -703,14 +704,18 @@ def test_any_choice_file_is_cleaned_into_something_safe(seed: int) -> None:
         THINK_OFF,
         {"reasoning_effort": "high"},
         {"reasoning_effort": "none", "x": 1},
+        ["ikea.com", "www.eBay.co.uk", "amazon", "*", 7, None, "two words"],
+        [_junk(r, r.randint(0, 30)) for _ in range(r.randint(1, 80))],
     ]
     keys = ["server", "model", "think", "base_url", "think_off", "in_use", "extra"]
-    data = {k: r.choice(values) for k in keys if r.random() < 0.8}
+    data = {k: r.choice(values) for k in [*keys, "web_sites"] if r.random() < 0.8}
     choice = clean_choice(data if r.random() < 0.9 else r.choice(values))
     assert choice.server in (LM_STUDIO, MAGNITUDE)
     assert choice.think in ("auto", "off", "on")
     assert choice.base_url == "" or is_loopback(choice.base_url)  # never off this PC
     assert choice.think_off in ({}, THINK_OFF)  # nothing else is ever sent to a model
+    assert len(choice.web_sites) <= 50
+    assert all(re.fullmatch(r"\*|[a-z0-9.-]+", site) for site in choice.web_sites)
     for model in (choice.model, choice.in_use):
         assert len(model) <= 300 and not any(ord(c) < 32 for c in model)
     assert clean_choice(choice.as_json()) == choice  # what is saved reads back the same

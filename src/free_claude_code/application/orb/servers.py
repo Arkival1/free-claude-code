@@ -24,6 +24,8 @@ import httpx
 
 from free_claude_code.config import paths
 
+from .website_words import clean_sites
+
 LM_STUDIO = "LM Studio"
 MAGNITUDE = "Magnitude"
 SERVER_NAMES = (LM_STUDIO, MAGNITUDE)
@@ -100,6 +102,8 @@ class BrainChoice:
     auto_recall: bool = (
         True  # JARVIS gets matching notes with each message (the owner: on)
     )
+    # JARVIS 3.14: the websites he may always use (he reads this list himself); on others he only reads
+    web_sites: list[str] = field(default_factory=list)
 
     def as_json(self) -> dict[str, Any]:
         return {
@@ -113,6 +117,7 @@ class BrainChoice:
             "owner_browser": self.owner_browser,
             "free_other": self.free_other,
             "auto_recall": self.auto_recall,
+            "web_sites": list(self.web_sites),
         }
 
 
@@ -156,6 +161,7 @@ def clean_choice(data: Any) -> BrainChoice:
         think_off,
         _model_id(data.get("in_use")),
         **switches,
+        web_sites=clean_sites(data.get("web_sites")),
     )
 
 

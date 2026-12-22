@@ -36,8 +36,11 @@ _ASK = re.compile(
     r"\b(" + "|".join(w.replace(" ", " ?") for w in ASK_WORDS) + r")\b", re.I
 )
 _YES = re.compile(
-    r"^\s*(ye+(?:a+h?s?|s+|p|h)?|yup|yh|sure|ok|okay|go ahead|do it|send it|post it|press it|"
-    r"confirm(?:ed)?|approved?|please do|y)\b",
+    r"^\s*(?:(?:ye+(?:a+h?s?|s+|p|h)?|ya+h?|yup|yh|sure|ok|okay|alright|absolutely|of course|go ahead|go for it|do it|"
+    r"use it|send it|post it|press it|confirm(?:ed)?|approved?|please do|y|(?:i )?allow(?:ed)?(?: it)?|"
+    r"(?:permission )?granted|(?:you're|you are|ur|u r) allowed)\b"
+    # "you can" and nothing more ("you can use python" is about something else)
+    r"|(?:you|u) (?:can|may)(?: (?:do|use|press|click|send|post|join|like|follow|delete) (?:it|that|them))?\W*$)",
     re.I,
 )
 _NOT = re.compile(r"\b(no|nope|not|don'?t|do not|stop|wait|cancel|never)\b", re.I)
@@ -79,14 +82,36 @@ def same_page(address: str, links: list[str]) -> bool:
     return bool(page) and any(page == _page(link) for link in links)
 
 
-def approves_risky(owner_text: str, last_reply: str) -> bool:
-    """A plain yes (no "no", "don't", "wait"...) to JARVIS's last answer, which asked about pressing
-    something that sends, posts, deletes, subscribes or signs in."""
-    owner = str(owner_text or "")
-    reply = str(last_reply or "")
-    if not _YES.search(owner) or _NOT.search(owner):
+def says_yes(text: str) -> bool:
+    """A plain yes: no "no", "don't" or "wait" in it."""
+    return bool(_YES.search(text)) and not _NOT.search(text)
+
+
+# Joining, following, liking, voting: others see it, so JARVIS asks first (his 3.14). These are everyday
+# words too ("Would you like...", "Shall I follow the link?"), so they count only in his question.
+_SOCIAL = r"(?:join|(?:un)?follow|(?:dis|un)?like|(?:(?:up|down)[ -]?)?vote|react|re-?post|retweet|connect|block|report)"
+_ASK_SOCIAL = re.compile(
+    rf"\b(?:press|click|tap|hit)\b[^?]{{0,40}}\b{_SOCIAL}\b"
+    r"|\b(?:(?:up|down)[ -]?vote|re-?post|retweet)\b|\bjoin\b"
+    r"|\b(?:un)?follow\b(?! (?:the|that|this|a|your|up)\b)"
+    r"|(?<!you )(?<!you'd )\blike (?:it|this|that|the|his|her|their)\b"
+    r"|\badd\b[^?]{1,40}\bfriend\b",
+    re.I,
+)
+
+
+def asks_risky(reply: str) -> bool:
+    """Does JARVIS ask here about sending, posting, joining, liking, deleting, subscribing or signing in?"""
+    if "?" not in reply:
         return False
-    return "?" in reply and bool(_ASK.search(reply))
+    parts = re.split(r"(?<=[.!?])\s+|\n+", reply)
+    questions = " ".join(p for p in parts if p.rstrip("*_`\"')] ").endswith("?"))
+    return bool(_ASK.search(reply) or _ASK_SOCIAL.search(questions))
+
+
+def approves_risky(owner_text: str, last_reply: str) -> bool:
+    """A plain yes to JARVIS's last answer, which asked about pressing something of that kind."""
+    return says_yes(str(owner_text or "")) and asks_risky(str(last_reply or ""))
 
 
 def grant_key() -> str:

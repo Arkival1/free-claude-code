@@ -27,7 +27,7 @@ from free_claude_code.application.orb.owner_words import (
     same_page,
     wants_own_browser,
 )
-from free_claude_code.application.orb.servers import load_choice
+from free_claude_code.application.orb.servers import choice_path, load_choice
 
 LMS = "http://127.0.0.1:1234/v1"
 PICTURE = "data:image/jpeg;base64,/9j/4AAQSkZJRg=="
@@ -414,17 +414,26 @@ def test_web_switches_are_kept_after_a_restart() -> None:
         )
 
     first = studio()
-    assert first.web_settings() == {"live_view": True, "owner_browser": True}
-    assert first.set_web(live_view=False) == {
-        "live_view": False,
-        "owner_browser": True,
-    }
+    fresh = {"live_view": True, "owner_browser": True, "web_sites": []}
+    assert first.web_settings() == fresh
+    assert first.set_web(live_view=False) == {**fresh, "live_view": False}
+    # The websites he may always use: JARVIS reads them from the same file.
+    sites = first.set_web(web_sites=["https://www.ikea.com/gb", "two words"])
+    assert sites["web_sites"] == ["ikea.com"]
     choice = load_choice()
     assert choice is not None and choice.live_view is False
+    saved = json.loads(choice_path().read_text(encoding="utf-8"))
+    assert saved["web_sites"] == ["ikea.com"]
     again = studio()
-    assert again.web_settings() == {"live_view": False, "owner_browser": True}
+    kept = {"live_view": False, "owner_browser": True, "web_sites": ["ikea.com"]}
+    assert again.web_settings() == kept
     assert again.brain().live_view is False
+    assert again.brain().web_sites == ["ikea.com"]
     assert again.status()["live_view"] is False
+    again.set_web(live_view=True)  # the other switches leave the list alone
+    assert again.web_settings()["web_sites"] == ["ikea.com"]
+    assert again.set_web(web_sites=[])["web_sites"] == []
+    assert studio().web_settings()["web_sites"] == []
 
 
 def test_scrolling_down_again_and_again_is_not_a_loop() -> None:
