@@ -142,7 +142,9 @@ JARVIS code is in the packaging repo (`$S/work/JARVIS_Clean_v3_0`); FCC code is 
 - Test: `tests/test_v3130_shortcuts.py`
 
 **Interfaces:**
-- Produces: `app_shortcuts.make(folder, run=subprocess.run) -> str` (the line for the owner, `''` when not on Windows), used by both.
+- Produces: `app_shortcuts.make(folder) -> str` (the line for the owner, `''` when not on Windows), used by both.
+- Ruling: made with Windows' own shortcut object through ctypes, not PowerShell: Smart App Control can hold PowerShell back,
+  and this way it can be tested on Windows' Python. The Database shortcut on the Desktop is made the same way now.
 
 - [ ] **Step 1: tests.** The script names Desktop and Programs, pythonw, `custom_files.py`, the icon and the folder, with quotes in a path escaped; the updater makes them only when PySide6 is there; an update keeps Skills, labels and Pi's settings.
 - [ ] **Step 2:** fail, implement, pass, commit.

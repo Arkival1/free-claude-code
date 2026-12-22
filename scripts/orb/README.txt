@@ -13,6 +13,22 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.16: JARVIS uses the skills you give him.
+- A skill is a small text with your steps for a job. You add them in the new
+  JARVIS Custom Files app (it comes with JARVIS 3.13, its own download). In the
+  Orb, just ask: JARVIS picks the right skill from what you say, reads your
+  steps and does them.
+- A skill from GitHub: press the gear, paste the address under "Add from link"
+  and press Install. It goes in your own Skills folder, beside the ones you
+  made. One you already have is never changed, and programs are left out. For
+  just one skill of a big pack, open its folder on GitHub and paste that
+  address.
+- Skills wait for your press on Install, because JARVIS does what they say:
+  only add skills from people you trust. Guides and datasets still go in as
+  soon as you paste them.
+- A link to one folder now adds only that folder (before: everything).
+Needs JARVIS 3.13 (its own download).
+
 New in 6.15.3: a deleted study is really gone.
 - Delete a study and its card leaves the Activity panel at once. Together with
   JARVIS 3.12.3 the notes he saved while studying it go too, so he no longer

@@ -14,7 +14,8 @@ from free_claude_code.config import paths
 
 from .mcp_stdio import McpError, McpServerSpec, McpStdioClient
 
-# Always offered when the server has them: memory, notes, the owner's Database and the voice bridge.
+# Always offered when the server has them: memory, notes, the owner's Database and his own skills (the
+# tool finder names one in any message, and the offered tools stay the same for the whole chat).
 ALWAYS_TOOL_PATTERNS = (
     "memory_recall",
     "memory_offload",
@@ -22,6 +23,7 @@ ALWAYS_TOOL_PATTERNS = (
     "jarvis_status",
     "obsidian_note",
     "database_search",
+    "skills_read",
 )
 _WORD = re.compile(r"[a-z0-9]{3,}")
 _STOP = frozenset(

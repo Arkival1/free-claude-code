@@ -3,8 +3,10 @@
 check(url) looks at the link (read-only) and says what it is and exactly what installing would do:
 - an MCP server (tools): run with npx / uvx when it is published, else built in its own folder; added
   to LM Studio's mcp.json (with a backup) so LM Studio and the orb can use it;
-- a knowledge archive (docs, guides, awesome lists) or skill pack (SKILL.md files): its text goes into
-  JARVIS's Knowledge Inbox and is imported as notes he searches;
+- a knowledge archive (docs, guides, awesome lists): its text goes into JARVIS's Knowledge Inbox and is
+  imported as notes he searches;
+- a skill pack (SKILL.md files): its skills go to the owner's own Skills folder, beside the ones he adds in
+  JARVIS Custom Files (JARVIS before 3.13 gets them as notes);
 - a Hugging Face dataset: its first rows go into the Knowledge Inbox the same way;
 - a program that is not a tool: saved in the tools folder for you, its README becomes knowledge;
 - a remote MCP server (https://.../mcp or /sse): added to LM Studio (the orb uses local ones only).
@@ -21,7 +23,7 @@ import subprocess
 import threading
 import time
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -77,8 +79,15 @@ DATASET_ROWS = (
 )
 ROWS_PER_NOTE = 100
 SAFE_KINDS = frozenset(
-    {"knowledge", "skills", "dataset"}
-)  # nothing runs: these may install by themselves
+    {"knowledge", "dataset"}
+)  # only information: these may install by themselves. JARVIS does what a skill says, so that waits.
+# A skill, by the same rules as JARVIS Custom Files (JARVIS's my_skills.py)
+MANY_SKILLS, MAX_SKILLS = 10, 60
+MAX_SKILL_FILES, MAX_SKILL_BYTES = 500, 50 * 1024 * 1024
+NOT_IN_A_SKILL = frozenset({"node_modules", "__pycache__", "__macosx", "venv"})
+PROGRAMS = frozenset(
+    [".exe", ".msi", ".msix", ".appx", ".dll", ".sys", ".com", ".scr", ".pif", ".cpl", ".lnk", ".url", ".jar", ".hta", ".reg", ".iso", ".img", ".vhd", ".chm", ".apk", ".dmg", ".pkg", ".deb", ".rpm", ".so", ".dylib", ".wsf"]
+)
 _NAME = re.compile(r"[^a-z0-9_-]+")
 
 
@@ -105,6 +114,43 @@ def _note_name(addon: str, rel: str) -> str:
     if parts[:-1] and len(tail) + len(parts[-2]) + 1 <= room:
         tail = f"{parts[-2]}-{tail}"
     return f"{head}-{tail}" if tail else head
+
+
+def skill_folders(paths: Iterable[str]) -> list[str]:
+    """The folders with a SKILL.md in them ("" is the top); one inside another skill belongs to that skill."""
+    found = {
+        p.rpartition("/")[0]
+        for p in paths
+        if p.rpartition("/")[2].casefold() == "skill.md"
+    }
+    return sorted(
+        f
+        for f in found
+        if not any(f != o and (not o or f.startswith(o + "/")) for o in found)
+    )
+
+
+def skill_name(text: str, folder: str) -> str:
+    """The name JARVIS and Pi know a skill by: the one in its SKILL.md, else its folder's."""
+    top = re.match(r"\ufeff?---\s*\n(.*?)\n---", text, re.S)
+    said = re.search(r"^name:(.*)$", top[1], re.M) if top else None
+    names = (
+        re.sub(r"[^a-z0-9]+", "-", n.casefold()).strip("-")[:64].strip("-")
+        for n in (said[1] if said else "", folder)
+    )
+    return next(filter(None, names), "")
+
+
+def _in_a_skill(path: Path) -> bool:
+    """Does this file of a skill go along? Hidden files, add-on folders and programs stay behind."""
+    return path.suffix.casefold() not in PROGRAMS and not any(
+        p.startswith(".") or p.casefold() in NOT_IN_A_SKILL for p in path.parts
+    )
+
+
+def _some(names: list[str], most: int = 12) -> str:
+    more = len(names) - most
+    return ", ".join(names[:most]) + (f" and {more} more" if more > 0 else "")
 
 
 @dataclass(slots=True)
@@ -194,7 +240,7 @@ class Plan:
             "needs": self.needs,
             "warnings": self.warnings,
             "facts": self.facts,
-            # Guides, skill packs and datasets run no code: the orb installs these as soon as they are pasted.
+            # Guides and datasets are only information: the orb installs these as soon as they are pasted.
             "auto": self.kind in SAFE_KINDS and not self.needs,
             "next": "Nothing is installed yet. The owner presses Install in the orb window (Settings > Add from link).",
         }
@@ -314,8 +360,9 @@ class AddonInstaller:
             "license": (repo.get("license") or {}).get("spdx_id") or "none stated",
             "updated": str(repo.get("pushed_at") or "")[:10],
             "files": len(paths),
+            "subpath": link.subpath.rstrip("/"),
         }
-        title = f"{link.owner}/{link.name}"
+        title = "/".join(filter(None, (link.owner, link.name, facts["subpath"])))
         about = str(repo.get("description") or "")
         base = link.subpath.rstrip("/") + "/" if link.subpath else ""
         pkg = (
@@ -345,11 +392,19 @@ class AddonInstaller:
             return self._python_mcp(
                 link, branch, base, pyproject, title, about, facts, warnings
             )
-        skills = [p for p in paths if p.rsplit("/", 1)[-1] == "SKILL.md"]
+        skills = [f.rpartition("/")[2] or link.name for f in skill_folders(paths)]
         texts = [p for p in paths if p.casefold().endswith(TEXT_TYPES)]
         code = [p for p in paths if p.casefold().endswith(CODE_TYPES)]
         zip_url = f"https://codeload.github.com/{link.owner}/{link.name}/zip/refs/heads/{quote(branch)}"
         if skills:
+            one = "To add just one skill, open its folder on GitHub and paste that address."
+            warnings.append(
+                "JARVIS does what a skill says: only add skills from people you trust."
+            )
+            if len(skills) > MANY_SKILLS:
+                warnings.append(
+                    f"{len(skills)} is a lot of skills: JARVIS picks the right one more often when he has a few. {one}"
+                )
             return self._new(
                 "skills",
                 link.name,
@@ -357,11 +412,14 @@ class AddonInstaller:
                 about,
                 link.url,
                 [
-                    f"Download the repository ({facts['files']} files) from GitHub",
-                    f"Copy its {len(skills)} skills (SKILL.md and their guides) into JARVIS's Knowledge Inbox",
-                    "Import them as notes JARVIS searches (knowledge_search)",
+                    f"Download it ({facts['files']} files) from GitHub",
+                    f"Give JARVIS {'this skill' if len(skills) == 1 else f'these {len(skills)} skills'}: {_some(skills)}",
+                    "Leave out programs, and leave the skills you already have as they are",
                 ],
                 facts={**facts, "skills": len(skills), "zip": zip_url},
+                needs=[f"{len(skills)} skills are too many at once. {one}"]
+                if len(skills) > MAX_SKILLS
+                else [],
                 warnings=warnings,
             )
         if texts and len(texts) >= len(code):
@@ -465,7 +523,6 @@ class AddonInstaller:
             facts={
                 **facts,
                 "zip": f"https://codeload.github.com/{link.owner}/{link.name}/zip/refs/heads/{quote(branch)}",
-                "subpath": base.rstrip("/"),
             },
             warnings=[
                 *warnings,
@@ -530,7 +587,6 @@ class AddonInstaller:
             facts={
                 **facts,
                 "zip": f"https://codeload.github.com/{link.owner}/{link.name}/zip/refs/heads/{quote(branch)}",
-                "subpath": base.rstrip("/"),
             },
             warnings=[
                 *warnings,
@@ -801,7 +857,72 @@ class AddonInstaller:
         }
 
     def _install_skills(self, plan: Plan) -> dict[str, Any]:
-        return self._install_knowledge(plan, only_skills=True)
+        said = self._jarvis_says("skills_list")
+        if "skills" not in said:
+            raise ValueError(
+                "JARVIS did not answer, so his skills cannot be found. Try again in a moment."
+            )
+        if not said.get("folder"):  # JARVIS before 3.13: notes he searches
+            return self._install_knowledge(plan, only_skills=True)
+        mine, repo = Path(said["folder"]), self._download_repo(plan)
+        added: list[str] = []
+        had: list[str] = []
+        too_big: list[str] = []
+        try:
+            every = [p for p in repo.rglob("*") if p.is_file()]
+            for folder in skill_folders(p.relative_to(repo).as_posix() for p in every):
+                source = repo / folder
+                files = [p for p in every if p.is_relative_to(source)]
+                main = next(
+                    p
+                    for p in files
+                    if p.parent == source and p.name.casefold() == "skill.md"
+                )
+                name = skill_name(
+                    main.read_text(encoding="utf-8", errors="replace"),
+                    source.name if folder else plan.title.rpartition("/")[2],
+                )
+                files = [p for p in files if _in_a_skill(p.relative_to(source))]
+                if name in added:  # the same skill twice in one pack
+                    continue
+                if not name or (mine / name).exists():
+                    had.append(name or folder)
+                elif (
+                    len(files) > MAX_SKILL_FILES
+                    or sum(p.stat().st_size for p in files) > MAX_SKILL_BYTES
+                ):
+                    too_big.append(name)
+                else:
+                    self._copy_skill(source, files, mine / name)
+                    added.append(name)
+        finally:
+            shutil.rmtree(repo, ignore_errors=True)
+        lines = []
+        if added:
+            lines.append(
+                f"JARVIS has {len(added)} new skill{'s' * (len(added) > 1)}: {_some(sorted(added))}."
+            )
+        if had:
+            lines.append(f"You already have {_some(had)}, so nothing changed there.")
+        if too_big:
+            lines.append(f"Too big for a skill, so left out: {_some(too_big)}.")
+        if not added and not had:
+            raise ValueError(" ".join(lines) or "There is no skill in it any more.")
+        lines.append(
+            "See them, try them or switch them off in JARVIS Custom Files > Skills."
+        )
+        return {"skills_added": sorted(added), "next": " ".join(lines)}
+
+    @staticmethod
+    def _copy_skill(source: Path, files: list[Path], target: Path) -> None:
+        try:
+            for path in files:
+                to = target / path.relative_to(source)
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, to)
+        except OSError:
+            shutil.rmtree(target, ignore_errors=True)  # whole, or not at all
+            raise
 
     def _install_program(self, plan: Plan) -> dict[str, Any]:
         folder = self._download_repo(plan)
@@ -996,16 +1117,20 @@ class AddonInstaller:
         if isinstance(mine, dict) and server in mine:
             write_mcp_list(own, {k: v for k, v in mine.items() if k != server})
 
-    def _inbox(self) -> Path:
+    def _jarvis_says(self, tool: str) -> dict[str, Any]:
+        """What one of JARVIS's tools answers; empty when he gave no answer."""
         if self.jarvis is None:
             raise ValueError(
-                "JARVIS is not connected, so his Knowledge Inbox cannot be found."
+                "JARVIS is not connected, so his Knowledge Inbox and Skills folder cannot be found."
             )
-        raw = self.jarvis("knowledge_inbox_folder", {})
         try:
-            folder = json.loads(raw).get("result", {}).get("folder", "")
+            said = json.loads(self.jarvis(tool, {})).get("result")
         except ValueError, AttributeError:
-            folder = ""
+            said = None
+        return said if isinstance(said, dict) else {}
+
+    def _inbox(self) -> Path:
+        folder = self._jarvis_says("knowledge_inbox_folder").get("folder")
         if not folder:
             raise ValueError(
                 "JARVIS did not say where his Knowledge Inbox is (update JARVIS to 3.9)."
@@ -1093,6 +1218,8 @@ class AddonInstaller:
         """Fetch every link added before again, so JARVIS has the newest version of each."""
         out = []
         for record in self.installed():
+            if record.get("kind") == "skills":
+                continue  # his own by now: he may have changed one, or deleted it
             try:
                 plan = self.check(record["source"])
                 out.append(
@@ -1132,5 +1259,7 @@ class AddonInstaller:
         )
         return {
             "removed": name,
-            "note": "Notes it added to JARVIS's Knowledge stay in Obsidian (delete them there if you like).",
+            "note": "Its skills stay. Delete the ones you don't want in JARVIS Custom Files > Skills."
+            if record.get("kind") == "skills"
+            else "Notes it added to JARVIS's Knowledge stay in Obsidian (delete them there if you like).",
         }

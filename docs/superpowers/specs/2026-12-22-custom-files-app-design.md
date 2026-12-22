@@ -85,9 +85,13 @@ that list, under Pi's own lock; if it cannot be read it is left alone and the ap
 
 ### 3.5 A skills link in the Orb
 FCC's "Add from link" puts a GitHub skill pack into the Knowledge Inbox as notes, which JARVIS never uses as skills.
-With JARVIS 3.13 such a pack goes to `JARVIS Database\Skills` instead, through JARVIS (`skills_add_folder`, which
-accepts only the Orb's own download folder), with the same rules as the app. (mine; it is the same wish: "Jarvis can
-use the new skills that I give him")
+With JARVIS 3.13 such a pack goes to `JARVIS Database\Skills` instead, with the same rules as the app. (mine; it is the
+same wish: "Jarvis can use the new skills that I give him")
+
+Ruling while building: FCC copies the skills into the folder that `skills_list` names. A JARVIS tool for adding skills
+(`skills_add_folder`) would also be a tool the model can call, and JARVIS never adds or changes the owner's skills.
+Ruling: a skill pack waits for his press on Install (guides and datasets still go in when pasted): notes are only
+information, but JARVIS does what a skill says. "Update all" leaves skills alone, because by then they are his own.
 
 ## 4. Labels
 

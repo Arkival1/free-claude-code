@@ -137,6 +137,8 @@ def make(tmp_path, web, which=None):
         calls.append(name)
         if name == "knowledge_inbox_folder":
             return json.dumps({"ok": True, "result": {"folder": str(inbox)}})
+        if name == "skills_list":  # JARVIS before 3.13: no folder for the owner's own
+            return json.dumps({"ok": True, "result": {"skills": []}})
         waiting = [p for p in inbox.iterdir() if p.is_file()] if inbox.exists() else []
         notes = [{"file": p.name, "notes": [p.stem]} for p in waiting]
         for p in waiting:
@@ -289,6 +291,20 @@ def test_a_knowledge_repo_and_a_skill_pack_become_jarvis_notes(tmp_path):
     assert (
         installer.install(plan["plan_id"])["files_copied"] == 2
     )  # SKILL.md + its guide, not the README
+
+
+def test_a_link_to_one_folder_adds_only_that_folder(tmp_path):
+    docs = {
+        "guides/jumping.md": "Coyote time.",
+        "guides/walking.md": "Speed.",
+        "other/secret.md": "Not asked for.",
+        "README.md": "Everything",
+    }
+    web = FakeWeb({"acme/docs": {"files": docs, "zip": repo_zip(docs)}})
+    installer, _, _, _ = make(tmp_path, web)
+    plan = installer.check("https://github.com/acme/docs/tree/main/guides")
+    assert plan["title"] == "acme/docs/guides"
+    assert installer.install(plan["plan_id"])["files_copied"] == 2
 
 
 def test_a_hugging_face_dataset_goes_into_knowledge(tmp_path):
