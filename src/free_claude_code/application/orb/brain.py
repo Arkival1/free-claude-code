@@ -334,11 +334,20 @@ LOOK_WORDS = ("screenshot", "status", "wait", "read_page", "screen_info", "list"
 # ...and tools with one of these whole words in their name (not weather_lookup): looking again, or
 # scrolling further (each scroll moves the page on; the owner: "he didn't scroll").
 MOVE_ON_WORDS = frozenset({"look", "scroll"})
+# ...and keys that go one further each time: the next box, a page down, back.
+KEY_WORDS = frozenset({"key", "hotkey", "press"})
+_MOVE_ON_KEY = re.compile(
+    r'"(?:page[ _]?(?:down|up)|tab|(?:next|previous)_(?:field|tab)|(?:arrow[ _]?)?(?:up|down|left|right)'
+    r'|back|forward|undo|zoom_(?:in|out))"',
+    re.IGNORECASE,
+)
 
 
-def may_repeat(name: str) -> bool:
+def may_repeat(name: str, arguments: str = "") -> bool:
     """A call that may run several times in a row (up to LOOK_REPEATS_ALLOWED)."""
     words = set(name.split("__")[-1].split("_"))
+    if KEY_WORDS & words and _MOVE_ON_KEY.search(arguments):
+        return True
     return any(w in name for w in LOOK_WORDS) or bool(MOVE_ON_WORDS & words)
 
 
@@ -1347,7 +1356,7 @@ class OrbBrain:
             }
         started = time.monotonic()
         searched: list[tuple[str, set[str]]] = []
-        self._circles = Circles()
+        self._circles.begin()
         self.progress = {
             "started": time.time(),
             "effort": level,
@@ -1403,11 +1412,8 @@ class OrbBrain:
                 key = self._call_key(call)
                 in_a_row = in_a_row + 1 if key == last_key else 1
                 last_key = key
-                allowed = (
-                    LOOK_REPEATS_ALLOWED
-                    if may_repeat(key.split("|")[0])
-                    else REPEATS_ALLOWED
-                )
+                again = may_repeat(*key.split("|", 1)) or self._circles.went_on
+                allowed = LOOK_REPEATS_ALLOWED if again else REPEATS_ALLOWED
                 name = str((call.get("function") or {}).get("name") or "")
                 if self._stop.is_set():  # the owner pressed Stop: run nothing more
                     self.history.append(
@@ -1444,7 +1450,7 @@ class OrbBrain:
                 self._live_look(force=False)
             if self._make_room():
                 reply.compacted = True
-                self._circles = Circles()  # a page he read before may be gone now
+                self._circles.begin()  # a page he read before may be gone now
             if stuck:
                 break
         else:  # every step used, no loop: ask for a full report, not a 4-line one

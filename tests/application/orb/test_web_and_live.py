@@ -469,6 +469,37 @@ def test_which_calls_may_repeat(name: str, repeats: bool) -> None:
     assert may_repeat(name) is repeats
 
 
+@pytest.mark.parametrize(
+    "name,key,repeats",
+    [
+        ("browser_key", "PageDown", True),
+        ("jarvis__browser_key", "Page Down", True),
+        ("browser_key", "Tab", True),
+        ("browser_key", "ArrowRight", True),
+        ("desktop_hotkey", "page_down", True),
+        ("desktop_hotkey", "next_field", True),
+        ("desktop_hotkey", "back", True),
+        ("desktop_hotkey", "zoom_in", True),
+        ("desktop_press", "right", True),
+        ("browser_key", "Enter", False),  # it may send
+        ("desktop_hotkey", "enter", False),
+        ("desktop_hotkey", "paste", False),
+        ("desktop_press", "space", False),
+        ("desktop_type_text", "back", False),  # his words, no key
+        ("desktop_click_named", "back", False),
+    ],
+)
+def test_keys_that_move_on_may_be_pressed_again(
+    name: str, key: str, repeats: bool
+) -> None:
+    """Two boxes further, three pages down, back twice."""
+    assert may_repeat(name, json.dumps({"name": key})) is repeats
+    model = Model([call(name, {"name": key})] * 3 + [{"content": "Done."}])
+    jarvis = FakeJarvis([*JARVIS_312, name])
+    make(model, jarvis).ask("three times please")
+    assert len([n for n, _ in jarvis.calls if n == name]) == (3 if repeats else 1)
+
+
 def test_the_same_click_again_and_again_is_still_stopped() -> None:
     model = Model(
         [call("browser_click", {"number": 4}) for _ in range(4)]

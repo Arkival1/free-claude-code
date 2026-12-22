@@ -18,8 +18,8 @@ RESULTS = "2 lamps for desk lamp\nDesk lamp Ada 24 euros\nDesk lamp Finn 39 euro
 REFUSED = "On ikea.com JARVIS only reads (the owner's rule). Ask the owner: May I use ikea.com?"
 
 
-def page(words: str, **more: Any) -> str:
-    result = {"title": "Shop", "url": "https://www.ikea.com/s", "in_view": words}
+def page(words: str, url: str = "https://www.ikea.com/s", **more: Any) -> str:
+    result = {"title": "Shop", "url": url, "in_view": words}
     items = ["1. [field] Search lamps", "4. [link] Desk lamp Ada"]
     return json.dumps({"ok": True, "result": {**result, "items": items, **more}})
 
@@ -148,6 +148,93 @@ def test_tools_that_do_not_show_the_page_are_left_alone(name: str) -> None:
     model = run([(name, {"n": n % 2}) for n in range(9)], shop)
     assert len([n for n, _ in shop.calls if n == name]) == 9
     assert not [a for a in answers(model) if "changed nothing" in a]
+
+
+# ---------------------------------------------------------------- the same step twice in a row
+
+
+class Pages(Shop):
+    """A list of many pages: "Next" is number 9 on every page, as on most websites."""
+
+    at = 1
+
+    def call_rich(
+        self, name: str, arguments: Mapping[str, Any]
+    ) -> tuple[str, list[str]]:
+        super().call_rich(name, arguments)
+        self.at += {"browser_click": 1, "browser_back": -1}.get(name, 0)
+        where = f"https://www.ikea.com/s?page={self.at}"
+        return page(f"Page {self.at}", url=where), []
+
+
+NEXT = ("browser_click", {"number": 9})
+
+
+def test_next_and_next_and_back_and_back() -> None:
+    shop = Pages()
+    model = run([LOOK, NEXT, NEXT, NEXT, BACK, BACK], shop)
+    assert shop.steps()[1:] == ["browser_click 9"] * 3 + ["browser_back"] * 2
+    assert "Page 2" in answers(model)[-1]
+
+
+def test_next_and_next_in_the_background() -> None:
+    class Reader(Pages):  # it calls it "address"
+        def call_rich(
+            self, name: str, arguments: Mapping[str, Any]
+        ) -> tuple[str, list[str]]:
+            super().call_rich(name, arguments)
+            self.at += name == "web_click"
+            result = {"address": f"https://a.example/{self.at}", "text": "Lamps"}
+            return json.dumps({"ok": True, "result": result}), []
+
+    shop = Reader()
+    shop.names.append("web_click")
+    click = ("web_click", {"number": 9})
+    run([("web_open", {"address_or_search": "lamps"}), click, click, click], shop)
+    assert shop.at == 4
+
+
+def test_only_steps_on_pages_go_on() -> None:
+    shop = Pages()
+    lookup = ("weather_lookup", {"city": "Leeds"})
+    shop.names.append("weather_lookup")
+    run([LOOK, NEXT, lookup, lookup], shop)
+    assert [n for n, _ in shop.calls].count("weather_lookup") == 1
+
+
+def test_next_on_the_page_of_the_message_before() -> None:
+    shop = Pages()
+    model = Model([call(*LOOK), {"content": "Page 1."}, call(*NEXT), call(*NEXT)])
+    brain = make(model, shop)
+    brain.ask("go on https://www.ikea.com")
+    brain.ask("go two pages further")
+    assert shop.at == 3
+
+
+def test_the_same_button_on_the_same_page_is_not_pressed_twice() -> None:
+    """It would like and unlike, or put two lamps in the basket."""
+    basket = ("browser_click", {"number": 5})
+    for before in ([LOOK], []):  # the window can be open from before
+        shop = Shop({"browser_click 5": page("In your basket: 1 lamp")})
+        model = run([*before, basket, basket], shop)
+        assert shop.steps().count("browser_click 5") == 1
+        assert "NOT RUN" in answers(model)[-1]
+
+
+def test_the_same_words_are_not_sent_twice() -> None:
+    """The page after it has another address, and still it is the same message."""
+
+    class Forum(Pages):
+        def call_rich(
+            self, name: str, arguments: Mapping[str, Any]
+        ) -> tuple[str, list[str]]:
+            self.at += name == "browser_type"
+            return super().call_rich(name, arguments)
+
+    shop = Forum()
+    said = ("browser_type", {"number": 3, "text": "Nice lamp", "enter": True})
+    run([LOOK, said, said], shop)
+    assert shop.steps() == ["browser_look", "browser_type 3"]
 
 
 def test_the_next_message_begins_anew() -> None:

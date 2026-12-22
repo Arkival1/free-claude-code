@@ -1,12 +1,14 @@
-"""Going round in circles on a web page: click, scroll, click, scroll, and nothing changes.
+"""Steps on web pages: going on is fine, going round in circles is not.
 
 Every step costs a slow local model many seconds, and it reads the whole page again. So when a step on a
-page brings exactly the answer it brought before, the model gets one line instead of the page, and after a
-few such steps in a row the Orb asks for the answer (brain.py). The same step twice in a row is stopped
-there already.
+page brings exactly the answer it brought before (click, scroll, click, scroll, and nothing changes), the
+model gets one line instead of the page, and after a few such steps in a row the Orb asks for the answer.
+The same step twice in a row is stopped in brain.py, unless the first one led to another page: "Next" often
+has the same number on every page.
 """
 
 import json
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -18,12 +20,19 @@ SAME_AGAIN = (
     "something else, or answer the owner.)"
 )
 _PAGE = ("url", "part", "text", "in_view", "items")
+_GOES = re.compile(r"(?:browser|web)_(?:click|back)")
 
 
 class Circles:
-    """The steps on web pages for one message of the owner."""
+    """What JARVIS's steps on web pages brought."""
 
     def __init__(self) -> None:
+        self.went_on = False  # his last step led to another page
+        self._address = ""
+        self.begin()
+
+    def begin(self) -> None:
+        """A new message of the owner, or the older talk is gone: any page is worth reading again."""
         self.steps = 0  # in a row, without anything new
         self._had: set[tuple[str, str, str]] = set()
         self._page = ""  # the page he saw last
@@ -31,9 +40,16 @@ class Circles:
     def answer(self, name: str, arguments: Mapping[str, Any], result: str) -> str:
         """What the model gets for this step."""
         tool = name.split("__")[-1]
+        self.went_on = False
         if not PAGE_TOOLS.fullmatch(tool):
             return result  # a click on the desktop says "done" whatever it did
         said = told(result)
+        address = str(said.get("url") or said.get("address") or "")
+        if address:
+            self.went_on = self._address not in ("", address) and bool(
+                _GOES.fullmatch(tool)
+            )
+            self._address = address
         page = json.dumps([said.get(p) for p in _PAGE]) if said.get("url") else ""
         same = page in ("", self._page)
         self._page = page or self._page
