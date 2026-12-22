@@ -77,6 +77,13 @@ def test_this_website_is_the_page_he_was_on(tool: str, result: str) -> None:
     assert sites.hear("and the lamp?") == ["ikea.com"]
 
 
+def test_this_website_can_be_one_on_his_pc() -> None:
+    sites = ChatSites()
+    sites.seen("browser_open", page("https://www.bbc.co.uk/news"))
+    sites.seen("desktop_click", REFUSED.replace("ikea.com", "localhost"))
+    assert sites.hear("you can use this website") == ["localhost"]
+
+
 def test_a_website_he_still_has_to_find() -> None:
     """Not the page of the last answer: the first one he uses now, and only that one."""
     for text in (

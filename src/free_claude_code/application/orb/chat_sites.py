@@ -17,7 +17,7 @@ ONLY_READ = "-"  # "only read": then his own list doesn't count in this chat eit
 WHERE = 'the Orb\'s settings (the gear), under "Websites he may always use"'
 # Tools that show one page: its address is what "this website" means next.
 _PAGE_TOOLS = re.compile(r"(?:browser_\w+|web_(?:open|click|read|back)|website_read)")
-_REFUSED = re.compile(r"\bOn ((?:[\w-]+\.)+[a-z]{2,}) JARVIS only reads")
+_REFUSED = re.compile(r"\bOn ((?:[\w-]+\.)+[a-z]{2,}|localhost) JARVIS only reads")
 
 
 def _name(site: str) -> str:
@@ -101,7 +101,9 @@ class ChatSites:
             self.page = refused[1]
         elif shows_page:
             address = said.get("url") or said.get("address") or said.get("opened")
-            self.page = next(iter(sites_in(str(address))), self.page)
+            for site in sites_in(str(address)):
+                if site != "localhost":  # on this PC he only opens his own Library
+                    self.page = site
 
     def answered(self, site: str) -> None:
         """The answer is over. site: the website "this website" turned out to be, if he used it."""

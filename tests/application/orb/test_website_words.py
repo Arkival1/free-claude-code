@@ -57,6 +57,12 @@ MAY_I = "On ikea.com I only read, sir. May I use ikea.com?"
         # he names it
         ("you can use ikea.com", ("ikea.com",)),
         ("you can use https://www.ikea.com/gb/en/ for this", ("ikea.com",)),
+        # One on his own PC, that he is building.
+        ("you can use http://localhost:5173/", ("localhost",)),
+        ("you can use http://127.0.0.1:5500/index.html for this", ("localhost",)),
+        ("yo use localhost:3000 and press the button", ("localhost",)),
+        ("open http://localhost:5173/shop and use the website", ("localhost",)),
+        ("you can use http://localhost.evil.example/", ("localhost.evil.example",)),
         ("you can use ikea dot com", ("ikea.com",)),
         ("you can use Amazon", ("amazon",)),
         ("you can use the amazon website", ("amazon",)),
@@ -443,6 +449,7 @@ def test_his_own_list_as_he_types_it() -> None:
         "www.argos.co.uk",
         "forum.museum",
         "localhost",
+        "http://127.0.0.1:5500/index.html",
         "*",
     ]
     assert clean_sites(typed) == [

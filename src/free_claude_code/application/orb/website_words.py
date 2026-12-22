@@ -47,6 +47,12 @@ class _Talk:
 
 
 # ---------------------------------------------------------------- his typing
+# A website on his own PC, whatever its number is: "localhost".
+_THIS_PC = re.compile(
+    r"(?<![\w.-])(?:https?://)?(?:localhost|127(?:\.\d{1,3}){3})(?![\w-]|\.\w)(?::\d+)?(?:/[^\s,;]*)?"
+)
+
+
 def _spelled(match: re.Match[str]) -> str:
     """ "webiste" -> "website": he types fast."""
     words = ("website", "websites", "webpage", "webpages")
@@ -56,7 +62,7 @@ def _spelled(match: re.Match[str]) -> str:
 
 def _tidy(text: str) -> str:
     said = re.sub(r"\s*\n\s*", ". ", str(text or "").replace("\u2019", "'").strip())
-    said = " ".join(said.casefold().split())
+    said = _THIS_PC.sub("localhost", " ".join(said.casefold().split()))
     said = re.sub(r"\s+dot\s+(?=(?:com|org|net|co|io|uk|de|tv|gg)\b)", ".", said)
     said = re.sub(r"\bweb (sites?|pages?)\b", r"web\1", said)
     return re.sub(r"\bw\w{5,9}\b", _spelled, said)
@@ -88,7 +94,7 @@ _AFTER = (
 # Names that are websites whatever is said about them: "use amazon and find me ram".
 _KNOWN_NAMES = """adidas airbnb alibaba aliexpress alternate amazon argos asda asos autotrader bestbuy booking bol
     canva costco craigslist currys curseforge deliveroo depop doordash ebay etsy expedia facebook fandom gamestop
-    github glassdoor gumtree homedepot ifixit ikea imdb indeed instagram itch justeat lidl macys modrinth netflix
+    github glassdoor gumtree homedepot ifixit ikea imdb indeed instagram itch justeat lidl localhost macys modrinth netflix
     newegg nexusmods nike overclockers pcpartpicker pinterest quora reddit rightmove roblox rockauto sainsburys
     screwfix shein skyscanner spotify target temu tesco thingiverse tiktok tripadvisor trustpilot twitch twitter
     ubereats vinted walmart wayfair wikihow wikipedia youtube zalando zillow"""
@@ -117,7 +123,6 @@ _NO_SITE = frozenset(_OTHER_THINGS.split())
 
 
 MOST_SITES = 50  # of the owner's own list; JARVIS reads as many
-_THIS_PC = re.compile(r"(?:https?://)?(localhost)(?::\d+)?(?:/\S*)?")
 _LISTED = re.compile(r"[a-z0-9][a-z0-9-]{1,59}")
 # "co.uk" would be every website of a country.
 _COUNTRY = re.compile(r"(?:com?|org?|net?|gov?|gob|edu|ac)(?:\.[a-z]{2})?")
@@ -125,11 +130,13 @@ _COUNTRY = re.compile(r"(?:com?|org?|net?|gov?|gob|edu|ac)(?:\.[a-z]{2})?")
 
 def sites_in(text: str) -> tuple[str, ...]:
     """The websites whose address is in the text: "https://www.ikea.com/gb/en/" -> "ikea.com"."""
-    found = (
+    found = [
         host.removeprefix("www.")
         for start, host, end in _ADDRESS.findall(text)
         if start or end in _ENDS
-    )
+    ]
+    if _THIS_PC.search(text):
+        found.append("localhost")
     return tuple(dict.fromkeys(found))
 
 
@@ -140,8 +147,8 @@ def clean_sites(values: object) -> list[str]:
     found: list[str] = []
     for value in values if isinstance(values, list) else ():
         text = value.strip().casefold() if isinstance(value, str) else ""
-        if here := _THIS_PC.fullmatch(text):
-            site = here[1]
+        if _THIS_PC.fullmatch(text):
+            site = "localhost"
         elif address := _ADDRESS.fullmatch(text):
             site = address[2].removeprefix("www.")
         else:
