@@ -13,6 +13,15 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.15.2: fixes from your live test.
+- "Stop it", "delete it" or "carry on with ..." about a study or project now
+  gives JARVIS the right tools at once, instead of him searching for minutes.
+  (Deleting still asks you first.)
+- At the start of a chat JARVIS gets what is running and what is set aside
+  right now, so an older note can't make him say a set-aside study is running.
+- The set-aside list updates as soon as JARVIS sets something aside, carries
+  it on or deletes it from the chat.
+
 New in 6.15.1: "Autopilot" is now called "JARVIS studies on his own".
 - Pause it while he is in the middle of something and a Cancel button sits
   next to Resume. Cancel sets that study or project aside: his notes and how

@@ -1,5 +1,6 @@
 """Process-wide orb state: the brain, the tools and the speech inbox."""
 
+import contextlib
 import itertools
 import threading
 import time
@@ -115,6 +116,8 @@ class OrbStudio:
         # Messages being answered now (the orb and the desktop orb can both send one).
         self._asking = 0
         self._ask_lock = threading.Lock()
+        # Told about each tool the chat uses (the study helper keeps its set-aside list up to date).
+        self.after_tool: Callable[[str], None] | None = None
 
     def brain(self) -> OrbBrain:
         with self._lock:
@@ -129,10 +132,16 @@ class OrbStudio:
                     self._brain.servers = self.server_urls()
                     self._restore_choice(self._brain)
                 self._wire_advisor()
-                self._brain.on_tool = lambda name: self.activity.note(
-                    f"Used {name}", "orb"
-                )
+                self._brain.on_tool = self._tool_used
             return self._brain
+
+    def _tool_used(self, name: str) -> None:
+        self.activity.note(f"Used {name}", "orb")
+        if self.after_tool is not None:
+            with contextlib.suppress(
+                Exception
+            ):  # the chat goes on whatever happens there
+                self.after_tool(name)
 
     def chat_log(self) -> dict[str, Any]:
         """The conversation so far, for the orb's chat panel (empty before the first talk)."""

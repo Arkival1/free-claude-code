@@ -50,6 +50,7 @@ MAX_ROUNDS = 40  # model turns per stage attempt before asking JARVIS to check t
 # The owner's Delete button: his word is passed on to JARVIS for this one delete, then taken back.
 DELETE_GRANT_SECONDS = 30
 OLD_JARVIS = "This needs JARVIS 3.12.2: update JARVIS to 3.12.2 (its own download)."
+ASIDE_TOOLS = ("workflow_set_aside", "workflow_carry_on", "workflow_delete")
 
 MAX_NUDGES = 3
 # One stage attempt: after this, JARVIS checks what is done and tries again later.
@@ -547,6 +548,15 @@ class Autopilot:
             self._write()
             self._read_set_aside()
         return got
+
+    def chat_used(self, name: str) -> None:
+        """The chat used a tool: when it set something aside, carried it on or deleted it, the
+        Orb's set-aside list shows that now (not at the next look, up to a minute later)."""
+        if name.split("__")[-1] not in ASIDE_TOOLS:
+            return
+        with contextlib.suppress(Exception):
+            self._read_set_aside()
+        self.kick()  # carried on: he may pick it up again
 
     def _aside_tool(self, name: str, run_id: str) -> dict[str, Any]:
         if not self.studio.brain().toolbox.has(name):

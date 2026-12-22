@@ -205,3 +205,43 @@ def test_a_jarvis_that_does_not_answer_leaves_a_pause_a_pause(tmp_path) -> None:
     pilot.set_paused(True)
     assert pilot.step() == 30.0
     assert (pilot.state, pilot.why) == ("paused", "paused by the owner")
+
+
+def test_the_chat_setting_aside_or_deleting_refreshes_the_list_now(tmp_path) -> None:
+    # The owner's live test: "stop delete it" in the chat, and the list still showed the old items.
+    pilot, jarvis, *_ = make(tmp_path, jarvis=AsideJarvis())
+    pilot.set_paused(True)
+    jarvis.status = "set_aside"
+    pilot.chat_used("jarvis__workflow_set_aside")
+    assert pilot.status()["set_aside"] == [PLAN]
+    jarvis.status = "deleted"
+    pilot.chat_used("jarvis__workflow_delete")
+    assert pilot.status()["set_aside"] == []
+
+
+def test_other_chat_tools_leave_the_list_alone(tmp_path) -> None:
+    pilot, jarvis, *_ = make(tmp_path, jarvis=AsideJarvis())
+    jarvis.status = "set_aside"
+    pilot.chat_used("jarvis__web_search")
+    assert pilot.status()["set_aside"] == []
+    assert not [n for n, _ in jarvis.calls if n == "workflow_status"]
+
+
+def test_the_orb_tells_the_study_helper_what_the_chat_used() -> None:
+    from free_claude_code.application.orb import OrbBrain, OrbStudio
+    from tests.application.orb.test_web_and_live import LMS, Model
+    from tests.application.orb.test_web_and_live import FakeJarvis as ChatJarvis
+
+    used: list[str] = []
+    studio = OrbStudio(
+        lambda: LMS,
+        toolbox_factory=ChatJarvis,
+        brain_factory=lambda **kw: OrbBrain(
+            **kw, http=Model().client(), starter=lambda: False
+        ),
+    )
+    studio.after_tool = used.append
+    brain = studio.brain()
+    assert brain.on_tool is not None
+    brain.on_tool("workflow_delete")
+    assert used == ["workflow_delete"]

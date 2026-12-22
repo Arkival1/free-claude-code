@@ -810,3 +810,14 @@ def test_model_route_reads_and_sets_free_other():
     assert changed.json()["free_other"] is False
     assert brain.free_other is False
     assert owner.get("/orb/api/models").json()["free_other"] is False
+
+
+def test_the_study_helper_hears_what_the_chat_used():
+    # The chat's set aside/carry on/delete update the Orb's set-aside list at once.
+    from starlette.requests import Request
+
+    from free_claude_code.api.orb_routes import orb_autopilot
+
+    app, _brain = app_with_fake_brain()
+    pilot = orb_autopilot(Request({"type": "http", "app": app}))
+    assert app.state.orb_studio.after_tool == pilot.chat_used

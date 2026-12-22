@@ -812,6 +812,9 @@ def orb_autopilot(request: Request) -> Autopilot:
             config_dir_path() / "orb_autopilot",
             live_frame=studio.live_frame,  # Live view after its desktop steps
         )
+        studio.after_tool = (
+            pilot.chat_used
+        )  # the chat's set aside/carry on/delete show at once
         request.app.state.orb_autopilot = pilot
     return pilot
 

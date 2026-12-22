@@ -142,6 +142,33 @@ LINK_TOOLS = (
 )
 
 
+# The owner stops, carries on or deletes a study or project (JARVIS 3.12.2): those tools come with
+# his words, so the chat doesn't hunt for them (his live test: "stop dealate it" after "jarvis_status").
+STUDY_TOOLS = (
+    "workflow_status",
+    "workflow_set_aside",
+    "workflow_carry_on",
+    "workflow_delete",
+)
+_STUDY_ACTION = re.compile(
+    r"\b(stop|cancel|pause|aside|carry\s+on|continue|resume|d[ea]+l[ea]+te?|remove|drop|forget)\b",
+    re.IGNORECASE,
+)
+_STUDY_THING = re.compile(
+    r"\b(stud(y|ies|ying)|projects?|research\w*|workflows?|topics?|lessons?|learning)\b",
+    re.IGNORECASE,
+)
+
+
+def about_study_change(text: str, last_reply: str = "") -> bool:
+    """The owner asks to stop, carry on or delete a study or project (named in his words or in
+    JARVIS's last reply, for "stop it")."""
+    return bool(
+        _STUDY_ACTION.search(text)
+        and (_STUDY_THING.search(text) or _STUDY_THING.search(last_reply))
+    )
+
+
 # The owner's link opens on his screen (his rule, 2026-12-17): on that turn the background page readers
 # are not offered, and reading his own link with them is turned round to browser_open.
 BACKGROUND_READERS = (
@@ -1459,10 +1486,12 @@ class OrbBrain:
         add only what the owner's words need (the window tools for his link, his own browser
         when he asks for it): any other tool the model loads with load_tools, as the note says."""
         visible = self._visible_tools()
+        studies = STUDY_TOOLS if about_study_change(text, self._last_reply()) else ()
         if self._kit:
             needed = [
                 *(LINK_TOOLS if has_link(text) else ()),
                 *((OWNER_BROWSER_TOOL,) if wants_own_browser(text) else ()),
+                *studies,
             ]
             by_short = {str(t.get("name", "")).split("__")[-1]: t for t in visible}
             return [str(by_short[n].get("name", "")) for n in needed if n in by_short]
@@ -1474,7 +1503,7 @@ class OrbBrain:
             for t in select_tools(
                 tools,
                 text,
-                always=(*ALWAYS_TOOL_PATTERNS, *fits),
+                always=(*ALWAYS_TOOL_PATTERNS, *fits, *studies),
                 limit=self.tool_limit,
             )
         ]
@@ -2028,6 +2057,42 @@ class OrbBrain:
         if not tool:
             return ""
         result = tool_text(self.toolbox.call(tool, {"query": topic, "max_chars": 3000}))
-        if result and not result.startswith("ERROR"):
-            self.memory_note = result[-MEMORY_NOTE_CHARS:]
-        return result
+        if result.startswith("ERROR"):
+            result = ""
+        # Older notes can say a study is running that was set aside since: what is true now comes
+        # last (and survives the trim to MEMORY_NOTE_CHARS).
+        now = self._studies_now()
+        note = "\n\n".join(part for part in (result, now) if part)
+        if note:
+            self.memory_note = note[-MEMORY_NOTE_CHARS:]
+        return note
+
+    def _studies_now(self) -> str:
+        """What JARVIS is studying or working on right now, and what the owner set aside."""
+        tool = self.toolbox.has("workflow_status")
+        if not tool:
+            return ""
+        try:
+            status = json.loads(tool_text(self.toolbox.call(tool, {})))
+        except ValueError, TypeError, RuntimeError, OSError:
+            return ""
+        if not isinstance(status, dict):
+            return ""
+
+        def listed(key: str) -> str:
+            items = [r for r in status.get(key) or [] if isinstance(r, dict)][:8]
+            return "; ".join(
+                f"{r.get('title', '?')} ({r.get('stage', '?')})"
+                if key == "running"
+                else str(r.get("title", "?"))
+                for r in items
+            )
+
+        running, aside = listed("running"), listed("set_aside")
+        if not running and not aside:
+            return ""
+        lines = ["## Studies and projects right now (newer than any note above)"]
+        lines.append(f"Running: {running or 'none'}")
+        if aside:
+            lines.append(f"Set aside by the owner, not running: {aside}")
+        return "\n".join(lines)
