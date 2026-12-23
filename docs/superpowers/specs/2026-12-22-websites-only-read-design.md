@@ -90,6 +90,9 @@ With the owner's own way of talking:
     after it was a yes to nothing, and he was refused again. JARVIS now sends the exact question with every refusal that
     waits for a yes (`ask_the_owner`), the Orb puts it under the answer when it isn't in it, and the yes to it counts
     whatever the button is called (`ask_first.py`). "Join it" is a yes as well, when joining is what he asked about.
+18. The list "Websites he may always use" emptied itself on the page every 15 seconds: the page took it from an answer
+    that has no list in it. It was saved, but the next website the owner typed would have replaced all the others. The
+    page now asks one place only, and only the newest answer counts.
 
 ## In the owner's own browser
 

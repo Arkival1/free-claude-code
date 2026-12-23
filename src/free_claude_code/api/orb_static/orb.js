@@ -539,7 +539,7 @@
     try {
       const s = await api("/orb/api/status");
       $("dot").className = s.last_error ? "bad" : "ok";
-      paintWeb(s);   // the gold orb's Live view switch shows here too
+      askWeb().catch(() => {});   // the gold orb's Live view switch shows here too
       if (!lastSay) lastSay = s.last_say_id || 0;
       $("info").textContent = `FCC ${s.version} | model: ${s.model || "(loaded model)"} | tool servers: ${(s.servers || []).join(", ") || "none"}`
         + (s.tool_problems && s.tool_problems.length ? `\n${s.tool_problems.join("\n")}` : "")
@@ -634,9 +634,15 @@
     $("liveDot").hidden = !w.live_view;
     if (document.activeElement !== $("webSites")) $("webSites").value = (w.web_sites || []).join("\n");
   }
+  let webAsked = 0;   // only the newest answer counts: an older one must not undo on the page what he just changed
+  async function askWeb(change) {
+    const mine = ++webAsked, w = await api("/orb/api/web", change);
+    if (mine === webAsked) paintWeb(w);
+    return w;
+  }
   async function sendWeb(change) {
-    try { paintWeb(await api("/orb/api/web", change)); }
-    catch (err) { $("info").textContent = err.message; api("/orb/api/web").then(paintWeb).catch(() => {}); }
+    try { await askWeb(change); }
+    catch (err) { $("info").textContent = err.message; askWeb().catch(() => {}); }
   }
   $("liveView").onchange = (e) => sendWeb({ live_view: e.target.checked });
   $("ownerBrowser").onchange = (e) => sendWeb({ owner_browser: e.target.checked });
@@ -645,12 +651,10 @@
     const typed = e.target.value.split(/[\n,;]+|\s+(?=\S*\.)|(?<=\.\S*)\s+/).map((s) => s.trim()).filter(Boolean);
     const info = $("webSitesInfo");
     try {
-      const w = await api("/orb/api/web", { web_sites: typed.slice(0, 200).map((s) => s.slice(0, 300)) });
-      paintWeb(w);
+      const w = await askWeb({ web_sites: typed.slice(0, 200).map((s) => s.slice(0, 300)) });
       info.textContent = w.web_sites.length ? "Saved. He may always use: " + w.web_sites.join(", ") : "Saved. No website: he only reads.";
     } catch (err) { info.textContent = err.message; }
   };
-  api("/orb/api/web").then(paintWeb).catch(() => {});
 
   // ---------- "Use my notes automatically" (auto-recall: on unless the owner turns it off) ----------
   function paintRecall(r) { if (r && typeof r.auto_recall === "boolean") $("autoRecall").checked = r.auto_recall; }

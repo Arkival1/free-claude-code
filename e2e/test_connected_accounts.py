@@ -73,7 +73,9 @@ class _Accounts:
             and provider.get("provider_id") not in self.statuses
         ] + [
             {
-                **originals[provider_id],
+                # This FCC has no GitHub Copilot any more (6.14.2). Here it stands for
+                # any second account, one with another way to sign in.
+                **originals.get(provider_id, originals["openai"]),
                 "provider_id": provider_id,
                 "display_name": name,
                 "kind": "connected_account",
