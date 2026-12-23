@@ -720,7 +720,7 @@
     if (again) pollActivity(true);
   }
   side = window.FCCSidePanel.createSidePanel({ store, button: $("sideBtn"), send: ask, stop: stopNow, decide, beat: pollActivity,
-    busy: () => busy || seen.live.state === "working" });
+    busy: () => busy || seen.live.state === "working", tell: (text) => { caption.textContent = text; } });
   setInterval(pollActivity, 1000);
   pollActivity();
 

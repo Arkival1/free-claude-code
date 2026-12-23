@@ -4,7 +4,7 @@ import io
 import wave
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from .orb_support import Stage, done, stage, step
 
@@ -82,22 +82,19 @@ def test_a_new_message_goes_while_his_answer_is_still_typed_out(stage):
 
 def test_a_click_on_the_orb_ends_his_talk_and_nothing_stays_stuck(speaking):
     """The words he was saying were waited for without end: every later message was kept back."""
-    said = [{"id": 1, "text": "First of all, sir."}]
-    speaking.page.route(
-        "**/orb/api/inbox?*",
-        lambda route: route.fulfill(
-            json={
-                "items": [
-                    i for i in said if i["id"] > int(route.request.url.split("=")[-1])
-                ]
-            }
-        ),
-    )
+    said = {1: "First of all, sir."}
+
+    def inbox(route: Route) -> None:
+        after = int(route.request.url.split("=")[-1])
+        new = [{"id": n, "text": text} for n, text in said.items() if n > after]
+        route.fulfill(json={"items": new})
+
+    speaking.page.route("**/orb/api/inbox?*", inbox)
     with speaking.page.expect_response("**/orb/api/speak"):
         speaking.page.goto(f"{speaking.base}/orb")
     speaking.page.wait_for_timeout(400)
     speaking.page.locator("#core").click()
-    said.append({"id": 2, "text": "And another thing, sir."})
+    said[2] = "And another thing, sir."
     expect(speaking.page.locator("#caption")).to_have_text("And another thing, sir.")
     speaking.page.wait_for_timeout(400)
     speaking.page.locator("#core").click()

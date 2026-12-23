@@ -28,7 +28,7 @@ New in 6.18: the side panel. See what JARVIS does while you do something else.
   the panel brings it back.
 - Drag it where you want it and make it as big as you like: it comes back that
   way. Don't want it? Close it with its X and it stays away. The "Side panel"
-  button at the top of the Orb brings it back.
+  button at the top of the Orb brings it back, and says why if it can't.
 - In the Orb too: his thoughts and steps show in the chat while he works, and
   under each answer you can open "What he did and thought".
 - You can send the next message as soon as his answer is there: he stops

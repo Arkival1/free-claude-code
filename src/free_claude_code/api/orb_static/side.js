@@ -36,8 +36,9 @@
   }
 
   // store: what the page remembers. button: the Orb's own "Side panel" button. send, stop, decide: what the owner does
-  // here. busy: his last message is not answered yet. beat: asks the server for news (once a second).
-  function createSidePanel({ store, button, send, stop, decide, busy, beat }) {
+  // here. busy: his last message is not answered yet. beat: asks the server for news (once a second). tell: a line in
+  // the Orb itself.
+  function createSidePanel({ store, button, send, stop, decide, busy, beat, tell }) {
     const pip = window.documentPictureInPicture;
     // The look is fetched beforehand: the window never comes up bare, also when FCC is busy.
     const from = document.querySelector('link[href*="chat.css"]').href;
@@ -111,9 +112,10 @@
     }
 
     function paintButton() { button.setAttribute("aria-pressed", String(!!win)); }
-    async function open() {
-      if (win || opening) return;
+    async function open() {   // why it did not, in the browser's words
+      if (win || opening) return "";
       opening = true;
+      let refused = "";
       try {
         const made = await pip.requestWindow({ ...size, disallowReturnToOpener: true });
         win = made; state = "";
@@ -121,8 +123,9 @@
         made.addEventListener("pagehide", closed);
         made.addEventListener("resize", () => { store.set("sideSize", { width: made.innerWidth, height: made.innerHeight }); if (parts) parts.toEnd(); });
         made.setInterval(beat, 1000);   // a window that is always in view is never slowed down
-      } catch { /* the browser said no: it opens one only after a key press or a click in the Orb */ }
+      } catch (err) { refused = err.message; }   // it opens one only after a key press or a click in the Orb
       opening = false; paintButton();
+      return refused;
     }
     function closed() {
       win = parts = null; paintButton();
@@ -134,9 +137,11 @@
       if (Date.now() - closedAt < 1000) store.set("sideOn", true);   // they went together
     });
     button.hidden = !pip; paintButton();
-    button.onclick = () => {
+    button.onclick = async () => {
       if (win) { win.close(); return; }
-      store.set("sideOn", true); open();
+      store.set("sideOn", true);
+      const refused = await open();
+      if (refused) tell(`The browser did not open the side panel: ${refused}`);
     };
 
     return {

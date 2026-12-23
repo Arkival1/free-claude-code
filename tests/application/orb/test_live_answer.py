@@ -5,6 +5,7 @@ The model server is scripted, but the stream goes through the real reading code,
 
 import json
 from types import SimpleNamespace
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -164,7 +165,6 @@ def test_what_he_does_beside_his_steps_is_told_too(toolbox):
 
 def test_starting_the_model_server_is_told(toolbox):
     lm = StreamingLm([answer("Yes, sir.")])
-    brain = make_brain(lm, toolbox)
     seen, running = [], []
 
     def server(request: httpx.Request) -> httpx.Response:
@@ -177,8 +177,8 @@ def test_starting_the_model_server_is_told(toolbox):
         running.append(True)
         return True
 
+    brain = make_brain(lm, toolbox, starter=start)
     brain._http = httpx.Client(transport=httpx.MockTransport(server))
-    brain._start_server = start
     assert brain.ask("are you there").text == "Yes, sir."
     assert seen == ["Starting LM Studio"]
 
@@ -508,7 +508,7 @@ def test_cut_short_is_not_done(
             return {"content": report}, "stop"
         return real(body, **kw)
 
-    brain._post = post
+    monkeypatch.setattr(brain, "_post", post)
     brain.ask("What's the weather forecast in every town?")
     assert asked == [why]
     assert brain.work.snapshot()["state"] == state
@@ -586,7 +586,7 @@ def test_an_older_brain_without_live_steps_is_fine():
     studio = OrbStudio(
         base_url_provider=lambda: "http://127.0.0.1:1234/v1",
         toolbox_factory=lambda: None,
-        brain_factory=lambda **kw: SimpleNamespace(),
+        brain_factory=cast(Any, lambda **kw: SimpleNamespace()),
     )
     studio.brain()
     assert studio.live()["state"] == "ready"

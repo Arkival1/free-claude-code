@@ -309,6 +309,11 @@ def test_a_message_goes_out_even_if_the_window_is_refused(page, stage):
     page.wait_for_timeout(300)
     assert stage.sent == ["hello"] and not panels(page.context)
     expect(page.locator("#sideBtn")).to_have_attribute("aria-pressed", "false")
+    # He asks for it himself: then he is told why it does not come.
+    page.locator("#sideBtn").click()
+    expect(page.locator("#caption")).to_have_text(
+        "The browser did not open the side panel: no"
+    )
 
 
 # ---------- the rest of what he wants to see ----------

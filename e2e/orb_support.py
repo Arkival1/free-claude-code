@@ -1,12 +1,14 @@
 """The Orb's page with its server played by the test: JARVIS works, thinks, asks and answers on cue."""
 
+import json
 import time
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from playwright.sync_api import Page, Route
 
-READY = {
+READY: dict[str, Any] = {
     "state": "ready",
     "text": "",
     "started": None,
@@ -70,7 +72,7 @@ class Stage:
         route.fulfill(json={"log": self.log, "model": "test-model"})
 
     def _chat(self, route: Route) -> None:
-        self.sent.append(route.request.post_data_json["text"])
+        self.sent.append(json.loads(route.request.post_data or "")["text"])
         self.waiting = route
 
     def _stop(self, route: Route) -> None:
@@ -81,7 +83,7 @@ class Stage:
         route.fulfill(json={"apis": [], "pending": self.pending})
 
     def _decide(self, route: Route) -> None:
-        self.decided.append(route.request.post_data_json)
+        self.decided.append(json.loads(route.request.post_data or ""))
         self.pending = []
         route.fulfill(json={"ok": True})
 

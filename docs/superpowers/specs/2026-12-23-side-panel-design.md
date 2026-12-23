@@ -24,7 +24,7 @@ A narrow window at the right side of his screen that stays on top of every other
 - It is the Orb's own window: minimise the Orb, don't close it. When the Orb closes, so does the panel (JARVIS goes on,
   and the chat is there when the Orb opens again).
 - Opening it needs a key press or a click in the Orb (a browser rule), so a spoken message does not open it. The button
-  does.
+  does, and when the browser refuses, the Orb says why.
 
 ## How
 
