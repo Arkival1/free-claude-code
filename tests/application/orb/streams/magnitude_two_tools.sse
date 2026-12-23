@@ -1,0 +1,112 @@
+data: {"choices":[{"index":0,"delta":{"role":"assistant","content":null}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"The"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" user"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" is"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" asking"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" for"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" the"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" weather"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" in"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" two"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" cities"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":":"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" Leeds"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" and"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" York"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"."}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" I"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" need"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" to"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" use"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" the"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" weather"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"_lookup"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" tool"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" for"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" each"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" city"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" to"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" get"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" this"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" information"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"."}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" I"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"'ll"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" make"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" two"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" separate"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" tool"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":" calls"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"."}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"\n"}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_40f7ceba2d827107b5ef4b4b3504c11f","type":"function","function":{"name":"weather_lookup"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"city\":\""}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"Le"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"eds"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\""}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_0a26521afc57d66a0687e911dbded575","type":"function","function":{"name":"weather_lookup"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"{"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\"city\":\""}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"York"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"\""}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}}]}}]}
+
+data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"timings":{"cache_n":0,"prompt_n":294,"prompt_ms":1651.05967,"time_to_first_token_ms":2970.730869,"prompt_per_token_ms":5.615849217687075,"prompt_per_second":178.06745894289816,"predicted_n":97,"predicted_ms":7716.104487,"predicted_per_token_ms":80.37608840624999,"predicted_per_second":12.441511148759021,"sampler_ms":0.0,"parser_ms":17.411763999999998}}
+
+data: [DONE]
+

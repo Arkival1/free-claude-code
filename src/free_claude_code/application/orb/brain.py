@@ -21,9 +21,11 @@ from typing import Any, NamedTuple, Protocol
 import httpx
 
 from .advisor import ADVISOR_TOOL_NAME, ASK_ADVISOR_TOOL
+from .answer_stream import AnswerStream, stream_lines
 from .ask_first import AskFirst
-from .chat_sites import ChatSites, this_site
+from .chat_sites import ChatSites, this_site, told
 from .circles import CIRCLE, Circles
+from .live_work import LiveWork, needs_owner
 from .owner_words import (
     approves_risky,
     grant_key,
@@ -71,6 +73,8 @@ LOAD_TOOLS_TOOL: dict[str, Any] = {
     },
 }
 LOG_KEEP = 200  # chat lines the orb window can show again after a reload
+STEPS_KEEP = 10  # answers that keep "What he did and thought" under them
+LIVE_EVERY = 0.2  # seconds between two looks at a growing thought
 SHOWN_TOOLS = (
     "database_search",
     "database_read",
@@ -534,6 +538,39 @@ class ContextFull(RuntimeError):
     """LM Studio said the conversation no longer fits."""
 
 
+_CANT_STREAM = re.compile(r"\bstream", re.IGNORECASE)
+
+
+class ModelAnswer(NamedTuple):
+    """What the model server said: a message and why it ended, or an error in its own words."""
+
+    status: int
+    error: str
+    message: dict[str, Any]
+    finish: str
+
+
+def in_one_piece(response: httpx.Response) -> ModelAnswer:
+    if response.status_code >= 400:
+        return ModelAnswer(response.status_code, response.text, {}, "")
+    choice = (response.json().get("choices") or [{}])[0]
+    message = choice.get("message")
+    return ModelAnswer(
+        200,
+        "",
+        message if isinstance(message, dict) else {},
+        str(choice.get("finish_reason") or ""),
+    )
+
+
+class StoppedByOwner(Exception):
+    """He pressed Stop while the model was answering. said: what it had written for him so far."""
+
+    def __init__(self, said: str) -> None:
+        super().__init__(said)
+        self.said = said
+
+
 # LM Studio's own error texts, and one plain line for each (the owner: "its error logs confused me").
 _LMS_ERRORS: tuple[tuple[tuple[str, ...], str], ...] = (
     (
@@ -686,6 +723,16 @@ def tool_text(raw: str) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False)
+
+
+def what_went_wrong(result: str) -> str:
+    """Why a tool did not do it, in its own words ("" when it did)."""
+    if error := told(result).get("error"):
+        return str(error)
+    for start in ("ERROR: ", "NOT RUN: "):
+        if result.startswith(start):
+            return result.removeprefix(start)
+    return ""
 
 
 IMAGE_TOKENS = 1200  # what one screenshot costs a vision model, roughly
@@ -975,6 +1022,9 @@ class OrbBrain:
         self.effort = EFFORT["normal"]
         # What the chat shows while JARVIS works: when it started, the step, last tool, searches.
         self.progress: dict[str, Any] = {}
+        self.work = LiveWork()  # the side panel: his steps, his thoughts, how it ended
+        self.log_changes = 0  # tells the page that there is something new in the chat
+        self._no_streaming: set[str] = set()  # servers that can't answer in pieces
         self._seen: list[tuple[str, str]] = []  # screenshots from this round's tools
         self._pictures: list[
             str
@@ -1001,6 +1051,8 @@ class OrbBrain:
         try:
             return send()
         except httpx.ConnectError:
+            if not self._started_server:
+                self.work.busy_with(f"Starting {self.server}")
             if self._started_server or not self._start_server():
                 raise
             self._started_server = True
@@ -1180,9 +1232,13 @@ class OrbBrain:
         """One turn. images: screenshots sent with the message (data URLs), e.g. from the desktop orb."""
         with self._lock:
             # JARVIS 3.12: what the owner allows is given for his own turn only, and always taken back.
+            self.work.begins(text)
             self._grant_owner(text, self._last_reply())
             try:
                 return self._answer(text, images)
+            except Exception as exc:
+                self.work.ends("problem", str(exc))
+                raise
             finally:
                 self._grant_owner(None, "")
 
@@ -1281,6 +1337,7 @@ class OrbBrain:
             # Notes about this message come with auto-recall: the briefing then holds what to
             # remember and the last talks, not the same notes a second time.
             recalls = self.auto_recall and bool(self.toolbox.has("memory_recall"))
+            self.work.busy_with("Remembering your last talks")
             self._resume("" if recalls else text)
         if self._vision_of.get(model) is False:
             self.vision = False  # Magnitude says this model takes no pictures
@@ -1304,6 +1361,7 @@ class OrbBrain:
         self._offered = offered  # load_tools adds to this list during the turn
         self.tool_index = self._index()
         self._tools_tokens = len(json.dumps(offered)) // 3
+        self.work.busy_with("Looking in your notes")
         recall = self._recall(text)
         # His own steps say what to do: no other picks beside them.
         self.hint = "" if steps.note else self._hint_text(with_notes=bool(recall))
@@ -1371,19 +1429,21 @@ class OrbBrain:
             "searches": 0,
         }
         closing = STOP_LOOPING
-        reminded = False
+        reminded = cut_short = False
         for _ in range(self.effort.get("rounds", MAX_TOOL_ROUNDS)):
             if self._stop.is_set():
-                used = ", ".join(dict.fromkeys(reply.used))
-                reply.text = "Stopped, sir." + (
-                    f" (I had used: {used}.)" if used else ""
-                )
+                reply.text = self._stopped(reply)
                 break
             if time.monotonic() - started > self.effort["seconds"]:
-                closing = TIME_UP
+                closing, cut_short = TIME_UP, True
                 break
             self.progress["step"] += 1
-            message = self._complete(self._messages(), offered)
+            self.work.step()
+            try:
+                message = self._complete(self._messages(), offered)
+            except StoppedByOwner as stopped:
+                reply.text = self._stopped(reply, stopped.said)
+                break
             reply.thinking = thinking_of(message) or reply.thinking
             calls = message.get("tool_calls") or []
             if not calls:  # written as text (often inside Think) instead of called?
@@ -1458,17 +1518,24 @@ class OrbBrain:
                 reply.compacted = True
                 self._circles.begin()  # a page he read before may be gone now
             if stuck:
+                cut_short = True
                 break
         else:  # every step used, no loop: ask for a full report, not a 4-line one
-            closing = OUT_OF_STEPS
+            closing, cut_short = OUT_OF_STEPS, True
         if not reply.text:
             nudge = {"role": "user", "content": closing}
-            final = self._complete([*self._messages(), nudge], [])
-            reply.text = clean_reply(final.get("content") or "")
+            self.work.step()
+            try:
+                final = self._complete([*self._messages(), nudge], [])
+                reply.text = clean_reply(final.get("content") or "")
+            except StoppedByOwner as stopped:
+                final = {}
+                reply.text = self._stopped(reply, stopped.said)
             if not reply.text and (
                 final.get("tool_calls")
                 or _TEXT_CALL.search(str(final.get("content") or ""))
             ):  # it still wanted to do something: that is not "Done."
+                cut_short = True
                 used = ", ".join(dict.fromkeys(reply.used))
                 reply.text = "I could not finish that, sir. " + (
                     f"I had used: {used}. " if used else ""
@@ -1487,13 +1554,28 @@ class OrbBrain:
                 "text": reply.text,
                 "tools": reply.used,
                 "thinking": reply.thinking[-4000:],
+                "steps": self.work.kept(),
             }
         )
+        state, asks = needs_owner(reply.text)
+        if self._stop.is_set():
+            state, asks = "stopped", ""
+        elif cut_short:  # out of steps or time, or going round in circles
+            state = state or "unfinished"
+        self.work.ends(state or "done", asks)
         return reply
 
     def stop(self) -> None:
-        """The owner pressed Stop: finish after the current step."""
+        """The owner pressed Stop: he ends the thought or the answer he is in, and runs nothing more."""
         self._stop.set()
+
+    @staticmethod
+    def _stopped(reply: OrbReply, said: str = "") -> str:
+        """The answer to Stop: what he had already written for the owner, or the tools he had used."""
+        used = ", ".join(dict.fromkeys(reply.used))
+        if said:
+            return f"{said}\n\nStopped, sir."
+        return "Stopped, sir." + (f" (I had used: {used}.)" if used else "")
 
     def _search_refusal(
         self, call: Mapping[str, Any], name: str, searched: list[tuple[str, set[str]]]
@@ -1527,6 +1609,9 @@ class OrbBrain:
         line["at"] = self._clock().strftime("%H:%M")
         self.log.append(line)
         del self.log[:-LOG_KEEP]
+        for older in [m for m in self.log if "steps" in m][:-STEPS_KEEP]:
+            del older["steps"]
+        self.log_changes += 1
 
     def _fitting_tools(self, text: str, skip: Sequence[str] = ()) -> list[str]:
         """Ask JARVIS's tool_finder which tools fit this message, so a small model uses them
@@ -1737,6 +1822,8 @@ class OrbBrain:
                 self._remember(summary)
             self.history.clear()
             self.log.clear()
+            self.log_changes += 1
+            self.work = LiveWork()
             self.sites.clear()  # a website is for one chat
             # The new talk gets the memory note in its first message.
             self._memory_sent = ""
@@ -1834,7 +1921,7 @@ class OrbBrain:
         )
         self.apply_thinking(body, self.wants_thinking(chat) and not nudged)
         try:
-            message, finish = self._post(body)
+            message, finish = self._post(body, live=chat)
         except ContextFull:
             if not chat:
                 raise
@@ -1845,7 +1932,7 @@ class OrbBrain:
                 for m in messages[-1:]
                 if m.get("content") in (STOP_LOOPING, TIME_UP, DECIDE_NOW, OUT_OF_STEPS)
             ]
-            message, finish = self._post(body)
+            message, finish = self._post(body, live=chat)
         if finish == "length" and not message.get("tool_calls"):
             # Every retry below asks for the answer itself: no thinking (when it can be told).
             self.apply_thinking(body, False)
@@ -1853,7 +1940,7 @@ class OrbBrain:
                 if body["max_tokens"] < final_room:
                     # The answer itself was cut off: give it the answer's room.
                     body["max_tokens"] = final_room
-                    message, _ = self._post(body)
+                    message, _ = self._post(body, live=chat)
             elif looping(thinking_of(message)):
                 # Stuck in its own head: no more room for thinking, ask for the answer now.
                 body["messages"] = [
@@ -1863,7 +1950,7 @@ class OrbBrain:
                 body["max_tokens"] = 1200
                 body.pop("tools", None)
                 body.pop("tool_choice", None)
-                message, _ = self._post(body)
+                message, _ = self._post(body, live=chat)
             else:
                 # Thought for this step's whole room: decide now (thinking stays short per step).
                 body["messages"] = [
@@ -1871,45 +1958,93 @@ class OrbBrain:
                     {"role": "user", "content": DECIDE_NOW},
                 ]
                 body["max_tokens"] = final_room
-                message, _ = self._post(body)
+                message, _ = self._post(body, live=chat)
         return message
 
-    def _post(self, body: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    def _post(
+        self, body: dict[str, Any], *, live: bool = False
+    ) -> tuple[dict[str, Any], str]:
+        """One answer of the model. live: the owner reads the thought and the answer while they come."""
         try:
-            response = self._reach(
-                lambda: self._http.post(f"{self.base_url}/chat/completions", json=body)
-            )
+            got = self._ask_model(body, live)
         except httpx.HTTPError as exc:
             raise RuntimeError(
                 f"Could not reach {self.server} at {self.base_url}: {exc}. "
                 f"{how_to_start(self.server)}"
             ) from exc
         if (
-            response.status_code == 400
+            got.status == 400
             and has_images(body["messages"])
-            and is_vision_refusal(response.text)
+            and is_vision_refusal(got.error)
         ):
             # This model can't see pictures: carry on without them.
             self.vision = False
             drop_old_images(self.history)
             drop_old_images(body["messages"])
-            return self._post(body)
-        if response.status_code == 400 and _too_long(response.text):
+            return self._post(body, live=live)
+        if got.status == 400 and _too_long(got.error):
             # Magnitude names the size it really holds (it can be less than it listed when
             # memory is short): budget with that from now on.
-            size = context_from_error(response.text)
+            size = context_from_error(got.error)
             model = str(body.get("model") or "")
             if size and size >= 2048 and model:
                 self._context_of[model] = min(size, self.context_tokens)
-            raise ContextFull(plain_lmstudio_error(400, response.text, self.server))
-        if response.status_code >= 400:
-            raise RuntimeError(
-                plain_lmstudio_error(response.status_code, response.text, self.server)
+            raise ContextFull(plain_lmstudio_error(400, got.error, self.server))
+        if got.status >= 400:
+            raise RuntimeError(plain_lmstudio_error(got.status, got.error, self.server))
+        if live:  # all of it, also when it came in one piece
+            self._show(got.message)
+        return got.message, got.finish
+
+    def _show(self, message: Mapping[str, Any]) -> None:
+        self.work.hears(
+            thinking_of(message), clean_reply(str(message.get("content") or ""))
+        )
+
+    def _ask_model(self, body: dict[str, Any], live: bool) -> ModelAnswer:
+        url = f"{self.base_url}/chat/completions"
+        if live and self.base_url not in self._no_streaming:
+            got = self._listen(url, {**body, "stream": True})
+            if got is not None:
+                return got
+        return in_one_piece(self._reach(lambda: self._http.post(url, json=body)))
+
+    def _listen(self, url: str, body: dict[str, Any]) -> ModelAnswer | None:
+        """The answer piece by piece. None: nothing came that way."""
+        response = self._reach(
+            lambda: self._http.send(
+                self._http.build_request("POST", url, json=body), stream=True
             )
-        choices = response.json().get("choices") or [{}]
-        message = choices[0].get("message") or {}
-        finish = str(choices[0].get("finish_reason") or "")
-        return (message if isinstance(message, dict) else {}), finish
+        )
+        try:
+            if "event-stream" not in response.headers.get("content-type", ""):
+                response.read()
+                got = in_one_piece(response)
+                if not _CANT_STREAM.search(got.error):
+                    return got
+                self._no_streaming.add(self.base_url)
+                return None
+            stream, shown = AnswerStream(), 0.0
+            for line in stream_lines(response.iter_bytes()):
+                if self._stop.is_set():
+                    so_far = stream.message
+                    doing = "tool_calls" in so_far  # he was not talking to the owner
+                    raise StoppedByOwner(
+                        "" if doing else clean_reply(so_far["content"])
+                    )
+                grew = stream.take(line)
+                if stream.error is not None:
+                    return ModelAnswer(400, stream.error, {}, "")
+                if grew and time.monotonic() - shown >= LIVE_EVERY:
+                    self._show(stream.message)
+                    shown = time.monotonic()
+                if stream.done:
+                    break
+        finally:
+            response.close()  # after Stop the model server ends the answer too
+        if not stream.begun:
+            return None
+        return ModelAnswer(200, "", stream.message, stream.finish)
 
     def _run_call(self, call: Mapping[str, Any], reply: OrbReply) -> dict[str, Any]:
         function = call.get("function") or {}
@@ -1919,6 +2054,7 @@ class OrbBrain:
             arguments = json.loads(raw) if isinstance(raw, str) else dict(raw)
             if not isinstance(arguments, dict):
                 raise ValueError("arguments must be an object")
+            self.work.does(name, arguments)
             if name == "light_research" and self._wants_check:
                 arguments = {
                     **arguments,
@@ -1952,6 +2088,8 @@ class OrbBrain:
                 result = self._circles.answer(name, arguments, result)
         except (ValueError, TypeError) as exc:
             result = f"ERROR: the arguments for {name} were not valid JSON ({exc})."
+        wrong = what_went_wrong(result)
+        self.work.did(wrong, ok=not wrong)
         reply.tools_used.append(name)
         if self.on_tool is not None:
             self.on_tool(name)
@@ -2185,6 +2323,7 @@ class OrbBrain:
             self.progress["saving"] = (
                 f"saving older talk to Obsidian ({n} of {len(pieces)})"
             )
+            self.work.busy_with("Saving older talk in your notes")
             parts.append(self._summarise_text(piece))
         self.progress.pop("saving", None)
         return parts

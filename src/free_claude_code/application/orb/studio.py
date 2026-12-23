@@ -13,6 +13,7 @@ from .activity import ActivityBoard
 from .advisor import Advisor, Sender, ToolCatalog
 from .brain import OrbBrain, OrbReply, lms_command
 from .ears import LocalEars
+from .live_work import LiveWork
 from .servers import (
     LM_STUDIO,
     MAGNITUDE,
@@ -151,6 +152,12 @@ class OrbStudio:
             "log": list(brain.log) if brain else [],
             "model": brain.model if brain else None,
         }
+
+    def live(self) -> dict[str, Any]:
+        """For the side panel: what JARVIS does and thinks now, how his last answer ended, and a number
+        that changes when there is something new in the chat."""
+        work = getattr(self._brain, "work", None) or LiveWork()
+        return {**work.snapshot(), "chat": getattr(self._brain, "log_changes", 0)}
 
     def ask(self, text: str, images: list[str] | None = None) -> OrbReply:
         with self._ask_lock:
