@@ -677,6 +677,15 @@ def test_live_view_never_reaches_the_advisor() -> None:
             "yes",
             True,
         ),
+        (
+            'The "Join" button is clearly visible, below the "How do I make a tilemap?" link. '
+            "It appears to be the primary call to action on this page.\n\n"
+            "Shall I press that button for you?",
+            "yes",
+            True,
+        ),
+        ("There is a Join button. It is grey. Shall I click on it?", "yes", True),
+        ("I see Follow. Shall I press the button?", "yes", True),
         ("There is a Follow button. Do you want me to do that?", "ok", True),
         ('I see a "Like" button. Shall I press it?', "yes", True),
         ("Shall I follow them?", "follow them", True),
@@ -700,7 +709,13 @@ def test_live_view_never_reaches_the_advisor() -> None:
             "yes",
             False,
         ),
-        ("There is a Join button. It is on the right. Shall I press it?", "yes", False),
+        ("I joined it. There is a link to the rules. Shall I press it?", "yes", False),
+        (
+            "The Join button is grey. Next is a tab. Shall I click on that?",
+            "yes",
+            False,
+        ),
+        ("There is a Join button. I can sum it up. Shall I do that?", "yes", False),
         ("Shall I press Delete?", "leave it", False),
         ("Shall I press Post?", "like it, but make it shorter", False),
         ("Shall I press Join?", "don't join it", False),

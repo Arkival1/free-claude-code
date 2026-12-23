@@ -16,6 +16,7 @@ from .website_words import website_words
 # JARVIS's own questions (his web_rules.py): "May I use ikea.com?", "May I use ikea.com and press Subscribe?"
 _WEBSITE = re.compile(r"May I use .+?(?: and press (?P<button>.+))?\?")
 _BUTTON = re.compile(r"Shall I press (?P<button>.+)\?")
+_USES = re.compile(r"\b(?:us(?:e|ing)|press|click|tap|type|fill|do)\b", re.IGNORECASE)
 
 
 class AskFirst:
@@ -53,14 +54,14 @@ class AskFirst:
 
     def _asks(self, reply: str) -> bool:
         """JARVIS asks it himself, in his own words."""
+        questions = questions_in(reply)
         website = _WEBSITE.fullmatch(self.question)
         if website:
             allows = website_words("yes", reply)
-            if not (allows.chat or allows.now):
+            if not (_USES.search(questions) and (allows.chat or allows.now)):
                 return False
             if not website["button"]:
                 return True
-        questions = questions_in(reply)
         if approves_risky("yes", questions):
             return True
         if not (named := website or _BUTTON.fullmatch(self.question)):

@@ -8,7 +8,6 @@
   the model, so the model can never give itself a permission.
 """
 
-import itertools
 import os
 import re
 import secrets
@@ -130,18 +129,28 @@ _ASK_SOCIAL = re.compile(
     r"|\badd\b[^?]{1,40}\bfriend\b",
     re.I,
 )
-# "I see the Join button. Shall I press it?": the sentence before says what "it" is.
-_PRESS_IT = re.compile(r"\b(?:press|click|tap|hit|do)\s+(?:it|that|this|so)\b", re.I)
+# "I see the Join button. It is grey. Shall I press it?": "it" is the last thing he named that can be pressed.
+_PRESS_IT = re.compile(
+    r"\b(?:press|click|tap|hit)\s+(?:on\s+)?(?:it|that|this|the button)\b", re.I
+)
+_DO_IT = re.compile(r"\bdo\s+(?:it|that|this|so)\b", re.I)
+_TO_PRESS = re.compile(r"\b(?:button|link|tab|icon|option|box)\b", re.I)
 
 
 def questions_in(reply: str) -> str:
     """Only the questions of an answer (and what "it" is in "Shall I press it?")."""
     parts = re.split(r"(?<=[.!?])\s+|\n+", reply)
-    return " ".join(
-        f"{before} {part}" if _PRESS_IT.search(part) else part
-        for before, part in itertools.pairwise(["", *parts])
-        if part.rstrip("*_`\"')] ").endswith("?")
-    )
+    questions = []
+    for at, part in enumerate(parts):
+        if not part.rstrip("*_`\"')] ").endswith("?"):
+            continue
+        before = parts[max(at - 1, 0) : at]
+        if _PRESS_IT.search(part):
+            questions += [p for p in parts[:at] if _TO_PRESS.search(p)][-1:] or before
+        elif _DO_IT.search(part):
+            questions += before
+        questions.append(part)
+    return " ".join(questions)
 
 
 def asks_risky(reply: str) -> bool:

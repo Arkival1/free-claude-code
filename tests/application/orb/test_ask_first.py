@@ -161,10 +161,30 @@ def test_a_website_and_a_button_in_one_question() -> None:
     assert said.endswith(question)
 
 
-def test_a_question_of_his_own_about_the_website() -> None:
-    reply = "On ikea.com I only read, sir. May I use it?"
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "On ikea.com I only read, sir. May I use it?",
+        "On ikea.com I only read. Shall I type it in anyway?",
+    ],
+)
+def test_a_question_of_his_own_about_the_website(reply: str) -> None:
     said, given = talk([("browser_type", SHOP)], reply, "yes")
     assert (said, given) == (reply, [(0, ["ikea.com"])])
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        # As a real small model wrote it: the owner reads no question in this.
+        'I need the owner to say "May I use ikea.com?" first before I can proceed.',
+        "I need your permission to use ikea.com. Anything else, sir?",
+    ],
+)
+def test_words_about_the_question_are_not_the_question(reply: str) -> None:
+    said, given = talk([("browser_type", SHOP)], reply, "yes")
+    assert said == f"{reply}\n\nMay I use ikea.com?"
+    assert given == [(0, ["ikea.com"])]
 
 
 # ---------------------------------------------------------------- when it is no longer open
