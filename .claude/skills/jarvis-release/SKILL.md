@@ -20,6 +20,10 @@ extract, then `UPDATE_JARVIS.bat` keeps their settings, notes and memory) and th
    (all pass), and the Qt window tests (`tests/test_v380_companion.py`, `tests/test_v3130_app_window.py`) on a Python
    with PySide6 and `QT_QPA_PLATFORM=offscreen`: the others skip them. A test may pin the version: running only the pin files
    once shipped a stale pin. Prefer tests that compare versions with each other over literals.
+   Websites, the mouse, the browser (v3.14): `tests/test_v3140_real_browser.py` (his window), `tests/test_v3140_owner_window.py`
+   (a real mouse in a real browser window) and `tests/test_v3140_browser_test.py` (menu 4) skip themselves without Playwright,
+   Chromium, and on Linux `xvfb openbox xdotool dbus at-spi2-core gir1.2-atspi-2.0`. Look at the number of skipped tests: a
+   green run that skipped them has checked nothing of this. `JARVIS_TEST_OPERA=<opera>` adds the owner's own browser.
 4. Commit in the JARVIS work repo, then build and swap the zip:
 ```bash
 git archive --format=zip --prefix=JARVIS_Update_3_x_y/ -o <FCC>/downloads/JARVIS_Update_3_x_y.zip HEAD
@@ -30,7 +34,10 @@ cd <FCC> && git rm -q downloads/JARVIS_Update_<old>.zip && sed -i 's/JARVIS_Upda
 
 ## Orb release checklist
 1. `pyproject.toml` and `uv.lock` version (the Orb shows it, so the owner can tell an update arrived).
-2. `./scripts/ci.sh --skip playwright` passes.
+2. `./scripts/ci.sh --skip playwright` passes, and so do the page tests it skips: `uv run pytest e2e -q -n 3
+   --tracing=off` (Playwright's own Chromium; `PLAYWRIGHT_BROWSERS_PATH` says where it is). They found the website list
+   that emptied itself, which no other test saw. Only `test_admin_page_spacing...` may miss by a fraction of a pixel:
+   that is the test machine's font.
 3. `scripts/orb/README.txt` is the source of the zip's README: update "New in ..." and "Best with
    JARVIS ...", then rebuild:
 ```bash
