@@ -36,10 +36,11 @@
     // "calm": still alive (breathing, slow turn) but less movement. Used when Windows asks
     // for fewer animations, so the orb never freezes.
     let calm = options.calm ?? window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const resting = options.resting ?? (() => false);   // nobody looks at it now: four pictures a second will do
     const small = Math.min(window.innerWidth, window.innerHeight) < 700;
     const modest = small || (navigator.hardwareConcurrency || 4) <= 4;
     // 30 frames a second is smooth for a breathing orb, and leaves the GPU and CPU for the AI.
-    const frameGap = () => 1000 / (calm ? 20 : 30);
+    const frameGap = () => (resting() ? 250 : 1000 / (calm ? 20 : 30));
     let lastFrame = 0;
     const count = small ? 700 : modest ? 1000 : 1500;
     const golden = Math.PI * (3 - Math.sqrt(5));

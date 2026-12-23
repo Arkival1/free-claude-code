@@ -262,6 +262,15 @@ def test_a_long_thought_shows_its_end_while_he_has_it_and_stays_small_after():
     assert old.startswith("start x") and old.endswith("…") and len(old) <= 1201
 
 
+def test_a_long_answer_goes_on_growing_while_he_writes_it():
+    work = LiveWork(Clock())
+    work.begins("write it all down")
+    work.step()
+    work.hears("", "start " + "x " * 9000 + "end")
+    live = work.snapshot()["steps"][0]["said"]
+    assert live.endswith("end") and len(live) <= 4001 and live.startswith("…")
+
+
 def test_very_many_steps_stay_small():
     work = LiveWork(Clock())
     work.begins("long")
@@ -285,9 +294,12 @@ def test_what_the_chat_keeps_of_it():
     work.does("desktop_screenshot", {})
     work.did("", ok=True)
     work.step()
+    work.step()
+    work.hears("I see it.", "Your screen shows Godot, sir.")
     work.ends("done")
     kept = work.kept()
-    assert [s["thought"] for s in kept] == ["Look first."]
+    assert [s["thought"] for s in kept] == ["Look first.", "I see it."]
+    assert kept[1]["said"] == ""  # that is the answer itself: it stands above it
     assert kept[0]["did"][0]["what"] == "Looking at your screen"
     json.dumps(kept)
 

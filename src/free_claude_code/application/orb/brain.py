@@ -73,7 +73,8 @@ LOAD_TOOLS_TOOL: dict[str, Any] = {
     },
 }
 LOG_KEEP = 200  # chat lines the orb window can show again after a reload
-STEPS_KEEP = 10  # answers that keep "What he did and thought" under them
+# The newest answers in the chat keep what stands under them: "What he did and thought" and the owner's own pictures.
+UNDER_KEEP = {"steps": 10, "pictures": 5}
 LIVE_EVERY = 0.2  # seconds between two looks at a growing thought
 SHOWN_TOOLS = (
     "database_search",
@@ -1233,10 +1234,12 @@ class OrbBrain:
         with self._lock:
             # JARVIS 3.12: what the owner allows is given for his own turn only, and always taken back.
             self.work.begins(text)
+            self._note_log({"who": "you", "text": text})
             self._grant_owner(text, self._last_reply())
             try:
                 return self._answer(text, images)
             except Exception as exc:
+                self._note_log({"who": "err", "text": f"Problem: {exc}"})
                 self.work.ends("problem", str(exc))
                 raise
             finally:
@@ -1331,7 +1334,6 @@ class OrbBrain:
                 f"Could not reach {self.server} at {self.base_url}: {exc}. "
                 f"{how_to_start(self.server)}"
             ) from exc
-        self._note_log({"who": "you", "text": text})
         if not self.resumed:
             self.resumed = True
             # Notes about this message come with auto-recall: the briefing then holds what to
@@ -1548,15 +1550,16 @@ class OrbBrain:
         if not reply.text:
             reply.text = "Done." if reply.tools_used else "I have no answer for that."
         self.history.append({"role": "assistant", "content": reply.text})
-        self._note_log(
-            {
-                "who": "jarvis",
-                "text": reply.text,
-                "tools": reply.used,
-                "thinking": reply.thinking[-4000:],
-                "steps": self.work.kept(),
-            }
-        )
+        line = {
+            "who": "jarvis",
+            "text": reply.text,
+            "tools": reply.used,
+            "thinking": reply.thinking[-4000:],
+            "steps": self.work.kept(),
+        }
+        if reply.pictures:
+            line["pictures"] = list(reply.pictures)
+        self._note_log(line)
         state, asks = needs_owner(reply.text)
         if self._stop.is_set():
             state, asks = "stopped", ""
@@ -1609,8 +1612,9 @@ class OrbBrain:
         line["at"] = self._clock().strftime("%H:%M")
         self.log.append(line)
         del self.log[:-LOG_KEEP]
-        for older in [m for m in self.log if "steps" in m][:-STEPS_KEEP]:
-            del older["steps"]
+        for what, newest in UNDER_KEEP.items():
+            for older in [m for m in self.log if what in m][:-newest]:
+                del older[what]
         self.log_changes += 1
 
     def _fitting_tools(self, text: str, skip: Sequence[str] = ()) -> list[str]:
@@ -2051,9 +2055,13 @@ class OrbBrain:
         name = str(function.get("name") or "")
         raw = function.get("arguments") or "{}"
         try:
-            arguments = json.loads(raw) if isinstance(raw, str) else dict(raw)
-            if not isinstance(arguments, dict):
-                raise ValueError("arguments must be an object")
+            try:
+                arguments = json.loads(raw) if isinstance(raw, str) else dict(raw)
+                if not isinstance(arguments, dict):
+                    raise ValueError("arguments must be an object")
+            except ValueError, TypeError:
+                self.work.does(name, {})
+                raise
             self.work.does(name, arguments)
             if name == "light_research" and self._wants_check:
                 arguments = {

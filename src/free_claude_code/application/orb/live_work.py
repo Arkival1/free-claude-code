@@ -188,6 +188,10 @@ def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _end(text: str, size: int) -> str:
+    return text if len(text) <= size else "\u2026" + text[-size:]
+
+
 def _shown(name: str, value: Any) -> str:
     text = _one_line(value) if isinstance(value, str) else ""
     if text and name in _ADDRESSES and " " not in text and "." in text:
@@ -379,18 +383,15 @@ class LiveWork:
             self._ended = self._clock()
 
     def _steps_until(self, thought: int, live: bool) -> list[dict[str, Any]]:
-        steps = []
-        for at, step in enumerate(self._steps, 1):
-            whole = step["thought"]
-            if live and at == len(self._steps):
-                shown = whole if len(whole) <= thought else "…" + whole[-thought:]
+        def shown(step: dict[str, Any], at: int) -> dict[str, Any]:
+            if live and at == len(self._steps):  # the one he is in: its end
+                words = {k: _end(step[k], thought) for k in ("thought", "said")}
             else:
-                shown = _cut(whole, min(thought, OLD_THOUGHT))
-            did = [dict(d) for d in step["did"]]
-            steps.append(
-                {**step, "thought": shown, "said": step["said"][:thought], "did": did}
-            )
-        return steps
+                size = min(thought, OLD_THOUGHT)
+                words = {k: _cut(step[k], size) for k in ("thought", "said")}
+            return {**step, **words, "did": [dict(d) for d in step["did"]]}
+
+        return [shown(step, at) for at, step in enumerate(self._steps, 1)]
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -406,7 +407,12 @@ class LiveWork:
             }
 
     def kept(self) -> list[dict[str, Any]]:
-        """For the chat, under his answer: the steps in which he thought or did something."""
+        """For the chat, under his answer: the steps in which he thought or did something. What he said in a step
+        without doing anything is the answer itself."""
         with self._lock:
             steps = self._steps_until(KEPT_THOUGHT, False)
-        return [s for s in steps if s["thought"] or s["did"]][-KEPT_STEPS:]
+        return [
+            s if s["did"] else {**s, "said": ""}
+            for s in steps
+            if s["thought"] or s["did"]
+        ][-KEPT_STEPS:]

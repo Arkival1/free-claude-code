@@ -59,7 +59,19 @@ def require_owner(request: Request) -> None:
         )
 
 
-_ORB_ASSETS = frozenset({"orb.css", "orb.js", "core-orb.js", "sites.css", "sites.js"})
+_ORB_ASSETS = frozenset(
+    {
+        "chat.css",
+        "chat.js",
+        "core-orb.js",
+        "orb.css",
+        "orb.js",
+        "side.css",
+        "side.js",
+        "sites.css",
+        "sites.js",
+    }
+)
 
 
 class OrbChatPayload(BaseModel):
@@ -769,9 +781,10 @@ async def orb_youtube_transcript(
 
 @router.get("/orb/api/activity")
 def orb_activity(request: Request) -> dict[str, object]:
-    """Progress bars and the live feed of what JARVIS is doing."""
+    """Progress bars, the live feed of what JARVIS is doing, and (live) his steps and thoughts."""
     require_loopback_admin(request)
-    return orb_studio(request).activity.snapshot()
+    studio = orb_studio(request)
+    return {**studio.activity.snapshot(), "live": studio.live()}
 
 
 @router.post("/orb/api/activity")

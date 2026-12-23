@@ -2,6 +2,7 @@
 // JARVIS Orb: draw the orb, type the reply out, then speak it with a local voice.
 (() => {
   const $ = (id) => document.getElementById(id);
+  const { el, setText, followEnd, createWork, bubble, createLines, wireStop, createJobs, askCard } = window.FCCChat;
   const canvas = $("orb"), ctx = canvas.getContext("2d");
   const caption = $("caption"), you = $("you"), input = $("text");
   const store = {
@@ -30,14 +31,23 @@
   let coreCleared = false;
   const coreCanvas = $("core");
   let coreOrb = null;
+  let side = null;   // the side panel (side.js)
+  // With the side panel open the browser goes on drawing an Orb that is minimised or covered: that takes from the model.
+  let hereAt = 0;
+  addEventListener("pointermove", () => { hereAt = performance.now(); }, { passive: true });
+  function resting() {
+    if (document.hasFocus()) hereAt = performance.now();
+    return !!side && side.isOpen() && performance.now() - hereAt > 5000;
+  }
   function applyTheme() {
     const useCore = theme.style === "core" && window.FCCCoreOrb;
     coreCanvas.hidden = !useCore;
-    if (useCore && !coreOrb) coreOrb = window.FCCCoreOrb.createCoreOrb(coreCanvas, { calm });
+    if (useCore && !coreOrb) coreOrb = window.FCCCoreOrb.createCoreOrb(coreCanvas, { calm, resting });
     coreCleared = false;
     const root = document.documentElement.style;
     root.setProperty("--glow", theme.accent);
     root.setProperty("--bg1", theme.bg[0]); root.setProperty("--bg2", theme.bg[1]);
+    if (side) side.look();
   }
   applyTheme();
   const sparks = Array.from({ length: 70 }, () => ({ a: Math.random() * Math.PI * 2, r: 1 + Math.random() * 1.6, s: 0.1 + Math.random() * 0.5, z: Math.random() }));
@@ -95,7 +105,7 @@
   function draw(now) {
     requestAnimationFrame(draw);
     // 30 frames a second (20 when calm): smooth for an orb, and it leaves the GPU for the AI.
-    if (document.hidden || now - lastDraw < (calm ? 50 : 33)) return;
+    if (document.hidden || now - lastDraw < (resting() ? 250 : calm ? 50 : 33)) return;
     const dt = lastDraw ? Math.min(0.1, (now - lastDraw) / 1000) : 0.033;
     lastDraw = now;
     t += dt * (calm ? 0.6 : 1);
@@ -196,7 +206,7 @@
     bm_daniel: "Daniel (British)", bm_fable: "Fable (British)", am_michael: "Michael (American)", am_adam: "Adam (American)",
     bf_emma: "Emma (British)", af_heart: "Heart (American)" };
   let kokoro = { ready: false, voices: [] };
-  let player = null, stopAll = false;
+  let player = null, speech = null;   // speech: what he is saying now
   function chosen() { return store.get("voiceChoice", "kokoro:jarvis"); }
   function webVoices() { return synth ? synth.getVoices() : []; }
   function pickWebVoice() {
@@ -247,7 +257,7 @@
   function sentences(clean) { return (clean.match(/[^.!?]+[.!?]*|.+$/g) || [clean]).map((p) => p.trim()).filter(Boolean); }
 
   function stopSpeaking() {
-    stopAll = true;
+    speech = null;
     if (synth) synth.cancel();
     if (player) { player.pause(); player = null; }
     audioLevel = 0; setState("idle");
@@ -271,7 +281,7 @@
         };
         meter();
       } catch { /* no Web Audio: the orb pulses on its own */ }
-      audio.onended = audio.onerror = () => { URL.revokeObjectURL(audio.src); resolve(); };
+      audio.onended = audio.onerror = audio.onpause = () => { URL.revokeObjectURL(audio.src); resolve(); };   // pause: he was stopped
       audio.play().catch(() => resolve());
     });
   }
@@ -280,10 +290,11 @@
     if (!res.ok) throw new Error("voice not ready");
     return res.blob();
   }
-  async function speakKokoro(parts) {
+  async function speakKokoro(parts, mine) {
     let next = fetchSpeech(parts[0]);
-    for (let i = 0; i < parts.length && !stopAll; i++) {
+    for (let i = 0; i < parts.length; i++) {
       const blob = await next;
+      if (speech !== mine) return;
       if (i + 1 < parts.length) next = fetchSpeech(parts[i + 1]);   // make the next sentence while this one plays
       await playWav(blob);
     }
@@ -305,82 +316,104 @@
   async function speak(text) {
     const clean = speakable(text);
     if (!voiceOn || !clean) return;
-    stopSpeaking(); stopAll = false;
-    const parts = sentences(clean);
+    stopSpeaking();
+    const parts = sentences(clean), mine = speech = {};
     setState("speaking");
     try {
-      if (chosen().startsWith("kokoro:") && kokoro.ready) await speakKokoro(parts);
+      if (chosen().startsWith("kokoro:") && kokoro.ready) await speakKokoro(parts, mine);
       else await speakWeb(parts);
-    } catch { if (!stopAll) await speakWeb(parts); }    // offline voice failed: a Windows voice says it
-    audioLevel = 0; player = null;
+    } catch { if (speech === mine) await speakWeb(parts); }    // offline voice failed: a Windows voice says it
+    if (speech !== mine) return;   // stopped, or already on something new
+    audioLevel = 0; player = speech = null;
     if (state === "speaking") setState("idle");
   }
 
   // ---------- typing then speaking ----------
-  async function typeOut(text) {
+  // A new message ends both: the owner need not wait until he has finished talking.
+  let telling = null;
+  async function typeOut(text, mine) {
     caption.textContent = "";
     const step = Math.max(1, Math.ceil(text.length / 160));
     for (let i = 0; i < text.length; i += step) {
+      if (telling !== mine) return;
       caption.textContent = text.slice(0, i + step);
       caption.scrollTop = caption.scrollHeight;
       await new Promise((r) => setTimeout(r, 14));
     }
-    caption.textContent = text;
   }
-  async function deliver(text) { await typeOut(text); await speak(text); }
+  async function deliver(text) {
+    const mine = telling = {};
+    await typeOut(text, mine);
+    if (telling === mine) await speak(text);
+    if (telling === mine) telling = null;
+  }
+  function hush() { telling = null; stopSpeaking(); }
 
   function setState(s) { state = s; }
 
   // ---------- talking to the server ----------
   // Only this page knows the owner token (written into it by FCC): settings and API approvals need it.
   const OWNER = (document.querySelector('meta[name="orb-owner"]') || {}).content || "";
-  async function api(path, body) {
-    const res = await fetch(path, body === undefined ? {} : {
+  async function api(path, body, patience) {   // patience: milliseconds to wait for an answer (else as long as it takes)
+    const res = await fetch(path, { signal: patience ? AbortSignal.timeout(patience) : undefined, ...(body === undefined ? {} : {
       method: "POST", headers: { "Content-Type": "application/json", "X-Orb-Owner": OWNER }, body: JSON.stringify(body),
-    });
+    }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
     return data;
   }
 
   // ---------- chat panel: the whole conversation, like LM Studio's chat ----------
-  const log = $("log");
-  function bubble(who, text, extra = {}) {
-    const div = document.createElement("div"); div.className = "msg " + who;
-    if (extra.thinking) {
-      const d = document.createElement("details"), s = document.createElement("summary"), b = document.createElement("div");
-      s.textContent = "Thought"; b.textContent = extra.thinking; d.append(s, b); div.append(d);
-    }
-    const body = document.createElement("div"); body.textContent = text; div.append(body);
-    for (const src of extra.pictures || []) {   // the owner's own screenshots JARVIS found in their Database
-      if (!String(src).startsWith("data:image/")) continue;
-      const img = document.createElement("img"); img.className = "pic"; img.src = src; img.alt = "From your Database";
-      img.onclick = () => img.classList.toggle("big"); div.append(img);
-    }
-    if (extra.tools && extra.tools.length) { const t = document.createElement("div"); t.className = "tools"; t.textContent = "Used: " + extra.tools.join(", "); div.append(t); }
-    if (extra.at) { const t = document.createElement("time"); t.textContent = extra.at; div.append(t); }
-    log.append(div); log.scrollTop = log.scrollHeight; return div;
+  // From top to bottom: the server's lines, what only this page knows (his message on its way, a problem), what he is doing.
+  const log = $("log"), mark = el("i"), nowLine = el("div", "msg note"), nowText = el("span"), stopBtn = el("button", "stopBtn"), work = createWork();
+  mark.hidden = nowLine.hidden = work.box.hidden = true;
+  stopBtn.type = "button"; nowLine.append(nowText, stopBtn);
+  log.append(mark, nowLine, work.box);
+  const toEnd = followEnd(log);
+  const paintLines = createLines(log, mark, "Talk or type here. JARVIS uses LM Studio's model and its tools (MCP).");
+  let own = [];
+  function add(who, text) {
+    const node = bubble(who, text); own.push({ who, text, node });
+    log.insertBefore(node, nowLine); log.scrollTop = log.scrollHeight;
   }
-  function showChat(on) { $("chat").hidden = !on; $("chatBtn").hidden = on; document.body.classList.toggle("chatting", on); store.set("chatOpen", on); }
+  function dropOwn(which) { own = own.filter((o) => { const go = which(o); if (go) o.node.remove(); return !go; }); }
+  function showChat(on) { $("chat").hidden = !on; $("chatBtn").hidden = on; document.body.classList.toggle("chatting", on); store.set("chatOpen", on); toEnd(); }
   showChat(store.get("chatOpen", true));
   $("chatHide").onclick = () => showChat(false);
   $("chatBtn").onclick = () => showChat(true);
-  let shownChat = "";
   async function loadHistory() {
-    try {
-      const h = await api("/orb/api/history");
-      const sig = JSON.stringify((h.log || []).map((m) => [m.who, m.text, m.at]));
-      if (sig === shownChat) return;           // nothing new
-      shownChat = sig;
-      log.textContent = "";
-      for (const m of h.log || []) bubble(m.who, m.text, m);
-      if (!(h.log || []).length) bubble("note", "Talk or type here. JARVIS uses LM Studio's model and its tools (MCP).");
-      $("chatModel").textContent = h.model || "";
-    } catch { /* FCC still starting */ }
+    const h = await api("/orb/api/history"), lines = h.log || [], newest = lines.slice(-3);
+    dropOwn((o) => newest.some((m) => m.who === o.who && m.text === o.text));   // the server has it too now
+    paintLines(lines); toEnd();
+    side.chat(lines);
+    $("chatModel").textContent = h.model || "";
   }
-  loadHistory();
-  // The desktop orb talks to the same JARVIS: show its messages here too.
-  setInterval(() => { if (!busy && !$("chat").hidden && !document.hidden) loadHistory(); }, 4000);
+
+  // ---------- what he is doing now: below the chat, and in the side panel ----------
+  let seen = { now: 0, tasks: [], live: { state: "ready", started: null, ended: null, now: "", asks: "", count: 0, steps: [] } };
+  let turnedAt = 0;   // when his last message went out, or its answer came in
+  const paintStop = wireStop(stopBtn, stopNow);
+  function stopNow() { api("/orb/api/stop", {}).catch(() => {}); }
+  function paintLive() {
+    const live = seen.live, works = live.state === "working", line = window.FCCSidePanel.headline(live, [], [], seen.now);
+    setText(nowText, works ? `${line.word} · ${line.small}` : "");
+    nowLine.hidden = work.box.hidden = !works; paintStop(live);
+    work.show(works ? live.steps : [], works ? live.now : ""); toEnd();
+    side.show(seen);
+  }
+  // The server's word and this page's cross on the way: what it said before his message or the answer is old by now.
+  function takeLive(a, askedAt) {
+    const old = askedAt < turnedAt || (busy && a.live.state !== "working");
+    seen = old ? { ...a, live: seen.live } : a;
+  }
+  function turn(nowBusy, what) {
+    busy = nowBusy; turnedAt = Date.now();
+    if (busy) {
+      seen = { ...seen, live: { ...seen.live, state: "working", started: turnedAt / 1000, ended: null, now: what, asks: "", count: 0, steps: [] } };
+      paintLive();
+    }
+    pollActivity(true);
+  }
 
   async function ask(text) {
     if (!text) return;
@@ -389,50 +422,30 @@
       caption.textContent = "Still on your last message. Your text is kept: press Enter again when he answers, or press Stop.";
       return;
     }
-    busy = true; if (synth) synth.cancel();
+    hush(); dropOwn(() => true);
     you.textContent = text; caption.textContent = ""; setState("thinking");
-    bubble("you", text);
-    const wait = bubble("note", "Thinking...");
-    // Live progress: time, step, last tool and searches, plus a Stop button.
-    const waitText = wait.firstChild, stop = document.createElement("button");
-    stop.type = "button"; stop.textContent = "Stop"; stop.className = "stopBtn";
-    stop.onclick = () => { stop.disabled = true; stop.textContent = "Stopping..."; api("/orb/api/stop", {}).catch(() => {}); };
-    wait.append(stop);
-    const since = Date.now();
-    const ticker = setInterval(async () => {
-      const secs = Math.round((Date.now() - since) / 1000);
-      let line = `Thinking... ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
-      try {
-        const p = (await api("/orb/api/status")).progress || {};
-        if (p.step) line += ` · step ${p.step}`;
-        if (p.last_tool) line += ` · used ${p.last_tool}`;
-        if (p.saving) line += ` · ${p.saving}`;
-        if (p.searches) line += ` · ${p.searches} search${p.searches > 1 ? "es" : ""}`;
-        if (p.effort) line += ` · ${p.effort} task`;
-      } catch { /* keep the timer going */ }
-      waitText.textContent = line;
-    }, 1500);
+    add("you", text);
+    turn(true, "Sending your message");
     try {
       const data = await api("/orb/api/chat", { text });
-      clearInterval(ticker); wait.remove();
-      if (data.compacted) { $("info").textContent = "Older conversation saved to Obsidian memory."; bubble("note", "Older part of this chat saved to Obsidian memory."); }
-      bubble("jarvis", data.reply, { tools: data.tools_used, thinking: data.thinking, pictures: data.pictures });
-      shownChat = "";
+      turn(false);
+      if (data.compacted) $("info").textContent = "Older conversation saved to Obsidian memory.";
       if (data.model) $("chatModel").textContent = data.model;
       setState("idle");
-      await typeOut(data.reply);
-      await speak(data.reply);
+      await deliver(data.reply);
     } catch (err) {
-      clearInterval(ticker); wait.remove(); bubble("err", "Problem: " + err.message);
-      setState("error"); caption.textContent = "Problem: " + err.message;
+      const problem = "Problem: " + err.message;
+      add("err", problem); turn(false); side.say(problem);
+      setState("error"); caption.textContent = problem;
       setTimeout(() => state === "error" && setState("idle"), 4000);
-    } finally { busy = false; }
+    }
   }
 
   $("ask").addEventListener("submit", (e) => {
     e.preventDefault();
     const v = input.value.trim();
     if (!v) return;
+    side.wake();
     if (busy) { ask(v); return; }   // keeps the text in the box and says why
     input.value = ""; ask(v);
   });
@@ -461,6 +474,7 @@
     if (state === "speaking") { stopSpeaking(); return; }
     if (recorder) { recorder.stop(); return; }
     if (busy) return;
+    hush();
     if (!ears.ready) {
       caption.textContent = ears.downloading ? "My ears are still downloading, sir. Type for now." : "My ears are not set up yet. Type for now.";
       input.focus(); return;
@@ -529,7 +543,7 @@
       const data = await api(`/orb/api/inbox?after=${lastSay}`);
       for (const item of data.items || []) {
         lastSay = Math.max(lastSay, item.id);
-        if (!busy) { you.textContent = ""; await deliver(item.text); }
+        if (!busy && !telling) { you.textContent = ""; await deliver(item.text); }
       }
     } catch { /* server restarting */ }
     setTimeout(pollInbox, 1200);
@@ -592,15 +606,15 @@
   $("testVoice").onclick = () => speak("Good evening, sir. All systems are online.");
   async function newChat() {
     if (busy) { caption.textContent = "Wait for this answer (or press Stop), then start a new chat."; return; }
-    busy = true;   // nothing is sent while the old chat is saved, so nothing gets wiped with it
+    hush(); dropOwn(() => true);
+    turn(true, "Saving this chat in your notes");   // nothing is sent meanwhile, so nothing gets wiped with it
     $("info").textContent = "Saving this conversation to Obsidian...";
-    bubble("note", "Saving this chat to Obsidian memory...");
     try {
       const r = await api("/orb/api/new", {}); $("info").textContent = r.saved || "Started a new conversation.";
-      you.textContent = ""; caption.textContent = ""; log.textContent = ""; shownChat = "[]";
-      bubble("note", "New chat. " + (r.saved ? "The last one is saved in Obsidian." : ""));
-    } catch (err) { $("info").textContent = err.message; bubble("err", err.message); }
-    finally { busy = false; }
+      you.textContent = ""; caption.textContent = "";
+      add("note", "New chat. " + (r.saved ? "The last one is saved in Obsidian." : ""));
+    } catch (err) { $("info").textContent = err.message; add("err", err.message); }
+    turn(false);
   }
   $("newChat").onclick = newChat;
   $("chatNew").onclick = newChat;
@@ -674,69 +688,40 @@
   const actBody = $("actBody");
   actBody.hidden = !store.get("activityOpen", true);
   $("actToggle").onclick = () => { actBody.hidden = !actBody.hidden; store.set("activityOpen", !actBody.hidden); };
-  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const clockText = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-  const took = (secs) => secs < 60 ? `${Math.round(secs)}s` : `${Math.floor(secs / 60)}m ${Math.round(secs % 60)}s`;
-  const STATUS_WORD = { running: "working", waiting: "waiting for you", done: "done", failed: "failed", cancelled: "cancelled", stale: "stopped" };
-  // Cards are kept between polls and updated in place (keyed by task id), so the "working" bar's
-  // animation and the percent bar's glide run smoothly instead of restarting every second.
-  const cards = new Map();
-  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
-  function makeCard() {
-    const card = el("div", "task");
-    const head = el("div", "head"), title = el("b"), pct = el("span", "pct");
-    head.append(title, pct);
-    const bar = el("div", "bar"), fill = el("i"); bar.append(fill);
-    const step = el("div", "step"), detail = el("div", "detail"), log = el("div", "log");
-    card.append(head, bar, step, detail, log);
-    return { card, title, pct, bar, fill, step, detail, log };
-  }
-  function fillCard(c, t, now) {
-    const cls = "task " + t.status;
-    if (c.card.className !== cls) c.card.className = cls;
-    setText(c.title, t.title);
-    setText(c.pct, t.overall == null ? STATUS_WORD[t.status] || t.status : `${Math.round(t.overall)}%`);
-    const barCls = "bar" + (t.overall == null && t.status === "running" ? " busy" : "");
-    if (c.bar.className !== barCls) c.bar.className = barCls;
-    const width = t.overall != null ? `${t.overall}%` : "";
-    if (c.fill.style.width !== width) c.fill.style.width = width;
-    const stepText = (t.steps ? `Step ${Math.min(t.step + 1, t.steps)} of ${t.steps}: ` : "") + (t.step_name || STATUS_WORD[t.status] || "");
-    const spent = now - t.started;
-    let left = "";
-    if ((t.status === "running") && t.overall != null && t.overall >= 3 && t.overall < 100) {
-      left = ` · about ${took(spent * (100 - t.overall) / t.overall)} left`;
-    }
-    setText(c.step, `${stepText} · ${took(spent)} spent${left}`);
-    setText(c.detail, t.detail || ""); c.detail.hidden = !t.detail;
-    const log = t.log && t.log.length ? t.log.slice(-3).join("\n") : "";
-    setText(c.log, log); c.log.hidden = !log;
-  }
+  const paintJobs = createJobs(actBody);
   const feedBox = el("div", "feed");
-  async function pollActivity() {
+  let polling = false, again = false, polledAt = 0, missed = 0, chatSeen = null;
+  async function pollActivity(now) {   // now: something has just changed
+    if (polling) { again = again || !!now; return; }
+    if (!now && Date.now() - polledAt < 900) return;   // this page's timer and the side panel's both ask
+    polling = true; again = false; polledAt = Date.now();
     try {
-      const a = await api("/orb/api/activity");
+      const a = await api("/orb/api/activity", undefined, 5000);
+      if (missed >= 3) chatSeen = null;   // FCC started again: its chat may be another one
+      if (a.live.chat !== chatSeen) { await loadHistory(); chatSeen = a.live.chat; }
+      missed = 0;
+      takeLive(a, polledAt); paintLive();
       const running = a.tasks.filter((t) => t.status === "running" || t.status === "waiting").length;
       setText($("actToggle"), running ? `Activity (${running} running)` : "Activity");
-      const shown = a.tasks.slice(0, 4);
-      const keep = new Set(shown.map((t) => t.id));
-      for (const [id, c] of cards) if (!keep.has(id)) { c.card.remove(); cards.delete(id); }
-      let after = null;   // put cards in order by moving them, which does not restart animations
-      for (const t of shown) {
-        let c = cards.get(t.id);
-        if (!c) { c = makeCard(); cards.set(t.id, c); }
-        fillCard(c, t, a.now);
-        const want = after ? after.nextSibling : actBody.firstChild;
-        if (c.card !== want) actBody.insertBefore(c.card, want);
-        after = c.card;
-      }
+      paintJobs(a.tasks.slice(0, 4), a.now);
       feedBox.replaceChildren();   // the small feed is just text: rebuilding it costs nothing
       for (const f of a.feed.slice(-5)) { const line = el("span"); line.append(el("em", null, clockText(f.at)), document.createTextNode(f.text)); feedBox.append(line); }
       if (!a.tasks.length && !a.feed.length) feedBox.textContent = "Nothing running. Ask JARVIS for something.";
       feedBox.hidden = !feedBox.childNodes.length;
       if (feedBox.parentNode !== actBody || actBody.lastChild !== feedBox) actBody.append(feedBox);
-    } catch { /* FCC restarting */ }
-    setTimeout(pollActivity, 1000);
+    } catch {   // FCC restarting
+      if (++missed >= 3) {
+        if (!busy) { seen.live = { ...seen.live, state: "ready", now: "", steps: [] }; paintLive(); }
+        side.lose();
+      }
+    }
+    polling = false;
+    if (again) pollActivity(true);
   }
+  side = window.FCCSidePanel.createSidePanel({ store, button: $("sideBtn"), send: ask, stop: stopNow, decide, beat: pollActivity,
+    busy: () => busy || seen.live.state === "working" });
+  setInterval(pollActivity, 1000);
   pollActivity();
 
   // ---------- JARVIS studies on his own: works on workflows and studies by itself ----------
@@ -867,20 +852,15 @@
       drawAsks(a.pending || []);
     } catch { /* FCC restarting */ }
   }
+  let askedFor = "[]";
   function drawAsks(pending) {
-    const box = $("asks"); box.replaceChildren();
-    for (const p of pending.slice(0, 3)) {
-      const card = el("div", "task");
-      card.append(el("b", null, `JARVIS wants to use ${p.api}`), el("div", "detail", `Sends: ${p.sends}`));
-      const row = el("div", "row");
-      for (const [label, decision] of [["Allow once", "once"], ["Always allow", "always"], ["Don't", "no"]]) {
-        const b = el("button", null, label); b.type = "button";
-        b.onclick = () => api("/orb/api/apis/decide", { id: p.id, decision }).then(drawApis).catch(() => {});
-        row.append(b);
-      }
-      card.append(row); box.append(card);
-    }
+    const key = JSON.stringify(pending);
+    if (key === askedFor) return;   // the buttons stay where they are under his mouse
+    askedFor = key;
+    $("asks").replaceChildren(...pending.slice(0, 3).map((p) => askCard(p, decide)));
+    side.asks(pending);
   }
+  function decide(id, decision) { api("/orb/api/apis/decide", { id, decision }).then(drawApis).catch(() => {}); }
   // ---------- research settings: questions and tests per kind of research (saved in JARVIS) ----------
   const RS = { rsLightQ: "light_questions", rsLightT: "light_tests", rsNormalQ: "normal_questions", rsNormalT: "normal_tests",
     rsDeepQ: "deep_questions", rsDeepT: "deep_tests", rsPass: "pass_mark" };

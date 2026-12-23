@@ -1,0 +1,56 @@
+/* JARVIS's side panel: a narrow window on top of everything (side.js, with chat.css). Its top line says in colour
+   whether he works, is done, or needs the owner. */
+:root { color-scheme: dark; --glow: #ffc861; --bg1: #0b1a28; --bg2: #02070d; --state: #4b6475; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #3a6a86 transparent; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; flex-direction: column; overflow: hidden; background: linear-gradient(var(--bg1), var(--bg2));
+  color: #e6f8ff; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
+button { font: inherit; font-size: 13px; background: #0a1c2b; color: #cfefff; border: 1px solid rgba(255,255,255,.22);
+  border-radius: 8px; padding: 5px 12px; cursor: pointer; }
+button:hover { background: #12314a; }
+button:disabled { opacity: .7; cursor: default; }
+button:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+[hidden] { display: none !important; }
+
+body[data-state="working"], body[data-state="jobs"] { --state: #8a5f0a; }
+body[data-state="done"] { --state: #17733f; }
+body[data-state="asks"], body[data-state="needs"], body[data-state="unfinished"] { --state: #b8460e; }
+body[data-state="problem"] { --state: #a01c2c; }
+body[data-state="stopped"] { --state: #55606b; }
+header { background: var(--state); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 10px;
+  padding: 9px 12px; min-height: 52px; color: #fff; }
+header b { font-size: 18px; line-height: 1.2; }
+header span { grid-column: 1; font-size: 12.5px; opacity: .92; font-variant-numeric: tabular-nums; }
+header button { grid-column: 2; grid-row: 1 / span 2; background: #a01c2c; border-color: #ff9aa2; color: #fff; }
+header button:hover { background: #c02438; }
+#sideAsk { background: var(--state); border-top: 1px solid rgba(255,255,255,.25); color: #fff; padding: 8px 12px; font-size: 14.5px;
+  max-height: 30vh; overflow-y: auto; white-space: pre-line; }
+/* Just changed: seen from the corner of his eye. */
+body.new header, body.new #sideAsk { animation: look .45s ease-in-out 6 alternate; }
+@keyframes look { to { filter: brightness(1.7); } }
+
+#sideJobs { max-height: 34vh; overflow-y: auto; }
+#sideJobs > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 8px 10px 0; }
+#sideJobs > div:empty { display: none; }
+.task { font-size: 12.5px; }
+.task.ask { border-color: #ff9a5a; }
+.task .row { display: flex; flex-wrap: wrap; gap: 6px; }
+.task .log, .task.done .bar, .task.done .step, .task.done .detail { display: none; }
+/* Changes once a second, not sixty times: the picture card is for the model. */
+.bar > i { transition: none; box-shadow: none; }
+.bar.busy > i { animation: none; width: 100%; opacity: .4; }
+
+#sideLog { flex: 1; min-height: 80px; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+#sideLog .msg { max-width: 95%; }
+#sideLog > .work { border-left: 3px solid var(--glow); padding-left: 9px; }
+
+form { display: flex; gap: 8px; align-items: flex-end; padding: 8px 10px 4px; }
+textarea { flex: 1; min-width: 0; resize: none; height: 54px; background: #04121f; color: #e6f8ff; border: 1px solid #3a6a86;
+  border-radius: 10px; padding: 7px 9px; font: inherit; }
+form button { background: #17733f; border-color: #5fe39a; color: #fff; }
+form button:hover { background: #1f9450; }
+#sideNote { padding: 0 12px; font-size: 12.5px; color: #ffcf8a; }
+footer { display: flex; align-items: center; gap: 10px; padding: 4px 10px 9px; }
+footer button { flex: none; }
+footer small { color: #a9c4d3; }
+@media (prefers-reduced-motion: reduce) { body.new header, body.new #sideAsk { animation: none; } }

@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>JARVIS Orb</title>
   <link rel="icon" href="/orb/assets/__FCC_VERSION__/app-icon.svg">
+  <link rel="stylesheet" href="/orb/assets/__FCC_VERSION__/chat.css">
   <link rel="stylesheet" href="/orb/assets/__FCC_VERSION__/orb.css">
 </head>
 <body>
@@ -38,6 +39,7 @@
   </section>
   <div id="corner">
     <button id="chatBtn" type="button" title="Show the chat">Chat</button>
+    <button id="sideBtn" type="button" aria-pressed="false" title="The chat and what JARVIS does and thinks, in a small window that stays on top of your other windows">Side panel</button>
     <span id="dot" title="LM Studio connection"></span>
     <button id="libraryBtn" type="button" title="JARVIS Library: search everything he knows, read Wikipedia offline, add files">Library</button>
     <button id="sitesBtn" type="button" title="Build websites">Sites</button>
@@ -136,6 +138,8 @@
     <div id="info"></div>
   </div>
   <script src="/orb/assets/__FCC_VERSION__/core-orb.js"></script>
+  <script src="/orb/assets/__FCC_VERSION__/chat.js"></script>
+  <script src="/orb/assets/__FCC_VERSION__/side.js"></script>
   <script src="/orb/assets/__FCC_VERSION__/orb.js"></script>
 </body>
 </html>

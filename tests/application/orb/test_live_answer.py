@@ -147,6 +147,42 @@ def test_a_tool_that_did_not_work_says_why(toolbox):
     assert did == {"what": "Clicking on your screen", "ok": False, "why": "no screen"}
 
 
+def test_a_call_that_makes_no_sense_is_not_laid_on_the_one_before(toolbox):
+    """Its arguments are no JSON: he sees that this one did not work, not the good one."""
+    good = {
+        "index": 0,
+        "id": "a",
+        "function": {
+            "name": "weather_lookup",
+            "arguments": json.dumps({"city": "Leeds"}),
+        },
+    }
+    bad = {
+        "index": 1,
+        "id": "b",
+        "function": {"name": "desktop_click", "arguments": '{"x": 4, "y"'},
+    }
+    lm = StreamingLm(
+        [
+            [
+                piece(tool_calls=[good]),
+                piece(tool_calls=[bad]),
+                piece("tool_calls"),
+                END,
+            ],
+            answer("Sunny, sir."),
+        ]
+    )
+    brain = make_brain(lm, toolbox)
+    brain.ask("what's the weather forecast in Leeds, and click there")
+    did = brain.work.snapshot()["steps"][0]["did"]
+    assert [(d["what"], d["ok"]) for d in did] == [
+        ("Using weather lookup", True),
+        ("Clicking on your screen", False),
+    ]
+    assert "not valid JSON" in did[1]["why"]
+
+
 def test_jarvis_says_no_inside_his_own_answer_form():
     refused = json.dumps({"ok": False, "error": "On ikea.com JARVIS only reads."})
     assert what_went_wrong(refused) == "On ikea.com JARVIS only reads."
@@ -359,6 +395,23 @@ def test_saving_older_talk_is_not_shown_as_his_thought(toolbox):
     brain._complete([{"role": "user", "content": "sum up"}], [], chat=False)
     assert lm.requests[0]["stream"] is False
     assert brain.work.snapshot()["steps"][-1]["said"] == ""
+
+
+def test_a_message_he_could_not_answer_stays_in_the_chat_with_the_reason(toolbox):
+    def closed(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    brain = make_brain(StreamingLm([]), toolbox)
+    brain._http = httpx.Client(transport=httpx.MockTransport(closed))
+    before = brain.log_changes
+    with pytest.raises(RuntimeError, match="Could not reach") as problem:
+        brain.ask("open reddit")
+    assert [(m["who"], m["text"]) for m in brain.log] == [
+        ("you", "open reddit"),
+        ("err", f"Problem: {problem.value}"),
+    ]
+    assert brain.log_changes == before + 2
+    assert brain.work.snapshot()["asks"] == str(problem.value)
 
 
 def test_the_page_is_told_when_the_chat_changed(toolbox):

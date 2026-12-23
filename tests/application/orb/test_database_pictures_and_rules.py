@@ -76,6 +76,29 @@ def test_screenshots_found_in_the_database_are_shown_to_the_owner():
     )  # his own screen is not "found"
 
 
+def test_they_stay_in_the_chat_under_the_newest_answers():
+    """The page draws the chat from the server's: without them there the pictures went away after a moment."""
+    box = PictureBox({"database_search": 1})
+    turns = 7
+    lm = FakeLmStudio(
+        [
+            answer
+            for n in range(turns)
+            for answer in (
+                tool_call("database_search", {"query": f"recipe {n}"}, f"c{n}"),
+                {"content": f"Here is recipe {n}, sir."},
+            )
+        ]
+    )
+    brain = make_brain(lm, box)
+    for n in range(turns):
+        brain.ask(f"show me recipe number {n} please")
+    his = [m for m in brain.log if m["who"] == "jarvis"]
+    shown = [f"{PICTURE}database_search0"]
+    assert [m.get("pictures") for m in his] == [None, None, *[shown] * 5]
+    assert "pictures" not in brain.log[0]  # what the owner said
+
+
 def test_the_same_picture_is_shown_once():
     box = PictureBox({"database_search": 1, "database_read": 1})
     lm = FakeLmStudio(

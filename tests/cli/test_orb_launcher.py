@@ -52,9 +52,8 @@ def test_orb_opens_as_app_window_or_falls_back(tmp_path, monkeypatch):
         browsers=[tmp_path / "missing.exe", edge],
     )
     assert used == str(edge)
-    assert calls == [
-        [str(edge), "--app=http://127.0.0.1:8082/orb", "--window-size=520,640"]
-    ]
+    # No --window-size: the browser gives that size to the side panel too.
+    assert calls == [[str(edge), "--app=http://127.0.0.1:8082/orb"]]
     opened = []
     monkeypatch.setattr(orb.webbrowser, "open", opened.append)
     assert (

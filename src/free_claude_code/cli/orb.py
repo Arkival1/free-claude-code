@@ -98,10 +98,11 @@ def open_orb_window(
     popen: Callable[..., object] = subprocess.Popen,
     browsers: Sequence[Path] | None = None,
 ) -> str:
-    """Open the orb as its own small window; fall back to the default browser."""
+    """Open the orb as its own window; fall back to the default browser. The browser opens it as big as the owner
+    last had it. No --window-size here: the side panel would get that size too, and cover half his screen."""
     for browser in browsers if browsers is not None else app_window_browsers():
         if browser.is_file():
-            popen([str(browser), f"--app={url}", "--window-size=520,640"])
+            popen([str(browser), f"--app={url}"])
             return str(browser)
     webbrowser.open(url)
     return "default browser"

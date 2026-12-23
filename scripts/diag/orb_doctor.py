@@ -164,10 +164,13 @@ def fcc_imports(doc: Doctor) -> None:
         doc.add("fcc", "imports", "ok", f"all {len(names)} Orb modules import")
 
 
+PAGE_SCRIPTS = ("core-orb.js", "chat.js", "side.js", "orb.js")
+
+
 def fcc_assets(doc: Doctor) -> None:
     missing = [
         n
-        for n in ("orb.html", "orb.js", "orb.css", "core-orb.js")
+        for n in ("orb.html", "orb.css", "chat.css", "side.css", *PAGE_SCRIPTS)
         if not (STATIC / n).is_file()
     ]
     if missing:
@@ -188,7 +191,7 @@ def fcc_assets(doc: Doctor) -> None:
             "page files present (node not found: script syntax not checked)",
         )
         return
-    for name in ("orb.js", "core-orb.js"):
+    for name in PAGE_SCRIPTS:
         result = subprocess.run(
             [node, "--check", str(STATIC / name)],
             capture_output=True,

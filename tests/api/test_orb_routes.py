@@ -356,6 +356,26 @@ def test_activity_feed_and_jarvis_job_progress():
     assert evil.post("/orb/api/activity", json={"note": "x"}).status_code == 403
 
 
+def test_the_side_panel_reads_what_jarvis_does_and_thinks():
+    from free_claude_code.application.orb.live_work import LiveWork
+
+    app, brain = app_with_fake_brain()
+    client = local_client(app)
+    ready = client.get("/orb/api/activity").json()["live"]
+    assert ready["state"] == "ready" and ready["steps"] == [] and ready["chat"] == 0
+    app.state.orb_studio.brain()
+    brain.work = LiveWork()
+    brain.work.begins("open reddit")
+    brain.work.step()
+    brain.work.hears("The owner wants Reddit.", "")
+    live = client.get("/orb/api/activity").json()["live"]
+    assert live["state"] == "working" and live["now"] == "Thinking"
+    assert live["steps"][0]["thought"] == "The owner wants Reddit."
+    assert live["started"] <= client.get("/orb/api/activity").json()["now"]
+    for name in ("chat.js", "chat.css", "side.js", "side.css"):
+        assert client.get(f"/orb/assets/{package_version()}/{name}").status_code == 200
+
+
 def test_autopilot_routes_show_status_change_settings_and_pause(tmp_path, monkeypatch):
     from free_claude_code.application.orb.autopilot import Autopilot
 
