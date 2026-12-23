@@ -52,7 +52,7 @@
     const goesOn = (t) => t.status === "running" || t.status === "waiting";
 
     function build(doc) {
-      doc.documentElement.lang = "en";
+      doc.documentElement.lang = "en"; doc.title = document.title;   // JARVIS knows his window by this name
       look = look.catch(getLook);
       look.then((css) => { doc.head.append(el("style", null, css.join("\n"))); parts.toEnd(); }).catch(() => {});
       const head = el("header"), word = el("b"), time = el("span"), stopBtn = el("button"), ask = el("div");

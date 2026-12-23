@@ -225,6 +225,16 @@ def test_a_tool_that_did_not_work_says_why(toolbox):
     assert did == {"what": "Clicking on your screen", "ok": False, "why": "no screen"}
 
 
+def test_he_reads_what_jarvis_clicked(toolbox):
+    said = {"ok": True, "result": {"clicked": "r/lamps", "address": "reddit.com"}}
+    toolbox.call_rich = lambda name, args: (json.dumps(said), [])
+    lm = StreamingLm([calling("browser_click", {"number": 7}), answer("Here, sir.")])
+    brain = make_brain(lm, toolbox)
+    brain.ask("click on the lamps in the browser")
+    did = brain.work.snapshot()["steps"][0]["did"][0]
+    assert did["what"] == "Clicking “r/lamps” on the page"
+
+
 def test_a_call_that_makes_no_sense_is_not_laid_on_the_one_before(toolbox):
     """Its arguments are no JSON: he sees that this one did not work, not the good one."""
     good = {
@@ -264,6 +274,12 @@ def test_a_call_that_makes_no_sense_is_not_laid_on_the_one_before(toolbox):
 def test_jarvis_says_no_inside_his_own_answer_form():
     refused = json.dumps({"ok": False, "error": "On ikea.com JARVIS only reads."})
     assert what_went_wrong(refused) == "On ikea.com JARVIS only reads."
+    asks = {
+        "ok": False,
+        "error": "'Join' does something in the owner's name, so ask the owner first.",
+        "ask_the_owner": "Shall I press Join?",
+    }
+    assert what_went_wrong(json.dumps(asks)) == "He asks you first: Shall I press Join?"
     assert what_went_wrong("NOT RUN: he pressed Stop.") == "he pressed Stop."
     assert what_went_wrong("ERROR: no screen") == "no screen"
     assert what_went_wrong(json.dumps({"ok": True, "result": "ERROR in line 3"})) == ""

@@ -727,8 +727,11 @@ def tool_text(raw: str) -> str:
 
 
 def what_went_wrong(result: str) -> str:
-    """Why a tool did not do it, in its own words ("" when it did)."""
-    if error := told(result).get("error"):
+    """Why a tool did not do it, for the owner: in its own words, or what JARVIS asks him first ("" when it did)."""
+    said = told(result)
+    if question := said.get("ask_the_owner"):
+        return f"He asks you first: {question}"
+    if error := said.get("error"):
         return str(error)
     for start in ("ERROR: ", "NOT RUN: "):
         if result.startswith(start):
@@ -2096,7 +2099,7 @@ class OrbBrain:
                 result = self._circles.answer(name, arguments, result)
         except (ValueError, TypeError) as exc:
             result = f"ERROR: the arguments for {name} were not valid JSON ({exc})."
-        self.work.did(what_went_wrong(result))
+        self.work.did(what_went_wrong(result), told(result).get("clicked"))
         reply.tools_used.append(name)
         if self.on_tool is not None:
             self.on_tool(name)

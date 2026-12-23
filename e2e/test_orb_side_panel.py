@@ -101,6 +101,11 @@ def test_it_flashes_when_he_is_done_but_not_when_it_just_opened(stage):
     expect(body).not_to_have_class("new")
 
 
+def test_its_window_has_the_name_of_the_orb(stage):
+    """JARVIS knows the panel by it. Edge and Chrome give it the Orb's name anyway, Opera takes the page's own."""
+    assert stage.opens().title() == stage.page.title() == "JARVIS Orb"
+
+
 def test_open_the_orb(stage):
     side = stage.opens()
     stage.page.evaluate("() => { window.focus = () => { window.up = true; }; }")

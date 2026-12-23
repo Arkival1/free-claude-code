@@ -258,6 +258,32 @@ def test_while_a_tool_runs_it_is_not_yet_good_or_bad():
     assert work.snapshot()["steps"][0]["did"][0]["ok"] is True
 
 
+@pytest.mark.parametrize(
+    ("tool", "clicked", "before", "after"),
+    [
+        (
+            "jarvis-clean-v3__browser_click",
+            "r/lamps",
+            "Clicking on the page",
+            "Clicking “r/lamps” on the page",
+        ),
+        ("web_click", "Pricing", "Following a link", "Following the link “Pricing”"),
+        ("browser_click", None, "Clicking on the page", "Clicking on the page"),
+        ("browser_click", {"x": 1}, "Clicking on the page", "Clicking on the page"),
+        ("desktop_click", "x", "Clicking on your screen", "Clicking on your screen"),
+    ],
+)
+def test_what_he_clicked_is_told_too(tool, clicked, before, after):
+    """He clicks by number; what stands there comes with the answer of the tool."""
+    work = LiveWork(Clock())
+    work.begins("find the lamps")
+    work.step()
+    work.does(tool, {"number": 7})
+    assert work.snapshot()["steps"][0]["did"][0]["what"] == before
+    work.did("", clicked)
+    assert work.snapshot()["steps"][0]["did"][0]["what"] == after
+
+
 def test_nothing_breaks_before_his_first_step():
     work = LiveWork(Clock())
     work.hears("a thought", "")

@@ -32,7 +32,7 @@ STEP_WORDS = {
     "research_learn": "Learning[ about {topic}]",
     "website_read": "Reading[ {url}| a website]",
     "web_open": "Reading[ {address_or_search}| a page] in the background",
-    "web_click": "Following a link",
+    "web_click": "Following[ the link {clicked}| a link]",
     "web_read": "Reading the page",
     "web_back": "Going back a page",
     "web_save": "Saving the page in your notes",
@@ -40,7 +40,7 @@ STEP_WORDS = {
     "browser_look": "Looking at the page",
     "browser_read": "Reading the page",
     "browser_scroll": "Scrolling the page",
-    "browser_click": "Clicking on the page",
+    "browser_click": "Clicking[ {clicked}] on the page",
     "browser_type": "Typing[ {text}] on the page",
     "browser_key": "Pressing[ {key}| a key]",
     "browser_back": "Going back a page",
@@ -324,6 +324,7 @@ class LiveWork:
     def _clean(self, text: str) -> None:
         self._text = _cut(_one_line(text), 200)
         self._now = self._asks = ""
+        self._doing: tuple[str, Mapping[str, Any]] = ("", {})
         self._ended: float | None = None
         self._count = 0
         self._steps: deque[dict[str, Any]] = deque(maxlen=STEPS)
@@ -364,17 +365,23 @@ class LiveWork:
     def does(self, tool: str, arguments: Mapping[str, Any]) -> None:
         with self._lock:
             self._now = plain_step(tool, arguments)
+            self._doing = (tool, arguments)
             if self._steps:
                 self._steps[-1]["did"].append(
                     {"what": self._now, "ok": None, "why": ""}
                 )
 
-    def did(self, wrong: str) -> None:
-        """The tool is ready. wrong: why it did not work, "" when it did."""
+    def did(self, wrong: str, clicked: Any = None) -> None:
+        """The tool is ready. wrong: why it did not work, "" when it did. clicked: what stood there (he clicks by
+        number)."""
         with self._lock:
             if self._steps and self._steps[-1]["did"]:
-                why = _cut(_one_line(wrong), WHY)
-                self._steps[-1]["did"][-1].update(ok=not wrong, why=why)
+                tool, arguments = self._doing
+                self._steps[-1]["did"][-1].update(
+                    what=plain_step(tool, {**arguments, "clicked": clicked}),
+                    ok=not wrong,
+                    why=_cut(_one_line(wrong), WHY),
+                )
 
     def ends(self, state: str, asks: str = "") -> None:
         """state: done, asks, needs, unfinished, stopped or problem. asks: what he needs from the owner."""

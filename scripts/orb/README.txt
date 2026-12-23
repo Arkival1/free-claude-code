@@ -36,7 +36,7 @@ New in 6.18: the side panel. See what JARVIS does while you do something else.
 - A message that went wrong stays in the chat with the reason.
 Best with JARVIS 3.15 (its own download): he looks through the panel, and it
 steps aside when he has to click under it. The panel needs Edge or Chrome 116
-or newer (Windows 11 has it).
+or newer (Windows 11 has it); Opera works too.
 
 New in 6.17: on websites JARVIS only reads, unless you tell him he can use one.
 - Any website: he opens it, scrolls, reads and follows links. He presses no

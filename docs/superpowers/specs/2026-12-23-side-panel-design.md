@@ -49,8 +49,10 @@ A narrow window at the right side of his screen that stays on top of every other
   error inside the stream and a server that cannot stream are handled; then it asks again the old way.
 - **Stop** ends the thought or answer he is in, not only the next step.
 - **What he does, in words.** `live_work.py` keeps the steps of the answer being made: the thought before it and what he
-  did ("Searching the web for “red lamp”"), and how it ended. `GET /orb/api/activity`, which the page asks every second,
-  carries it as `live`.
+  did ("Searching the web for “red lamp”"), and how it ended. He clicks by number, so what stood there comes with the
+  tool's answer ("Clicking “Join” on the page"). Where he must ask first, it says so ("He asks you first: Shall I press
+  Join?") in place of the tool's words to the model. `GET /orb/api/activity`, which the page asks every second, carries
+  it as `live`.
 - **Done or needs you.** `live_work.needs_owner()`: JARVIS's own question (`ask_first.py`) stands in the answer, or the
   answer asks the owner something or asks him to do something by hand ("tell me when you are signed in"). "Anything else,
   sir?" is a polite ending, not a need. Not finished (out of steps or time) counts as a need: he can say "go on".
@@ -61,8 +63,9 @@ A narrow window at the right side of his screen that stays on top of every other
 
 The panel lies over the owner's apps and changes every second. For JARVIS:
 
-- **How he knows it.** A browser window called "JARVIS Orb" that stays on top of the others. The browser gives the panel
-  the Orb's name (a page can't change that); the Orb's big window does not stay on top.
+- **How he knows it.** A browser window called "JARVIS Orb" that stays on top of the others. Edge and Chrome give the
+  panel the Orb's name themselves, Opera takes the title of the page in it, so the page has that title too. The Orb's big
+  window does not stay on top.
 - **It is not part of the screen.** In every picture he takes, its place shows what the app in front shows there (Windows
   can draw a covered window), or an empty box where that can't be told. So it never makes "the screen changed" true (each
   new picture costs his model a minute or more), a click's own check does not see it, and he sees what he can click.
@@ -81,5 +84,6 @@ An older JARVIS works with the panel too, only without these three.
 
 - The page can't choose where the panel opens (the browser puts it at the bottom right the first time), and can't flash
   the task bar.
-- Windows with Edge can't be tested here. Tested: Chromium (the engine of Edge) as real windows on Linux, and JARVIS's
-  Windows calls in the Wine test space.
+- Windows with Edge can't be tested here. Tested as real windows on Linux, with the real JARVIS and a small real model:
+  Chromium (the engine of Edge) with the Orb as an app window, and Opera 142 with the Orb in a tab. JARVIS's Windows calls
+  in the Wine test space.
