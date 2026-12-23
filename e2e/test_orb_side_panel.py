@@ -86,6 +86,37 @@ def test_done_and_needs_him_never_look_the_same(stage):
     assert len(set(colours.values())) == 5, colours
 
 
+def test_it_flashes_when_he_is_done_but_not_when_it_just_opened(stage):
+    side = stage.opens()
+    body = side.locator("body")
+    expect(body).to_have_attribute("data-state", "working")
+    expect(body).not_to_have_class("new")
+    stage.ends("done", "Yes, sir.")
+    expect(body).to_have_class("new")
+    side.close()
+    with stage.page.context.expect_page() as found:
+        stage.page.locator("#sideBtn").click()
+    body = found.value.locator("body")
+    expect(body).to_have_attribute("data-state", "done")
+    expect(body).not_to_have_class("new")
+
+
+def test_open_the_orb(stage):
+    side = stage.opens()
+    stage.page.evaluate("() => { window.focus = () => { window.up = true; }; }")
+    side.get_by_role("button", name="Open the Orb").click()
+    assert stage.page.evaluate("() => window.up")
+
+
+def test_the_steps_of_the_last_message_make_room(stage):
+    side = stage.opens()
+    stage.works(step("One"), step("Two"), step("Three"))
+    expect(side.locator("#sideLog > .work .step")).to_have_count(3)
+    stage.works(step("A new thought"), since=1)
+    expect(side.locator("#sideLog > .work .step")).to_have_count(1)
+    expect(side.locator("#sideLog > .work .thought")).to_have_text("A new thought")
+
+
 def test_he_tells_jarvis_what_to_do_next_from_the_panel(stage):
     side = stage.opens("open reddit")
     stage.works(step("Hm"))
@@ -118,6 +149,7 @@ def test_what_he_types_while_jarvis_works_is_kept(stage):
     assert stage.sent == ["open reddit"]
     stage.ends("done", "Reddit is open, sir.")
     expect(side.locator("#sideWord")).to_have_text("Done")
+    expect(side.locator("#sideNote")).to_have_text("")
     side.get_by_role("button", name="Send").click()
     expect(box).to_have_value("")
     side.wait_for_timeout(200)
@@ -194,6 +226,64 @@ def test_reloading_the_orb_does_not_turn_it_off(stage):
     expect(found.value.locator("#sideLog")).to_contain_text("one")
 
 
+def test_the_button_turns_it_on_for_later_too(stage):
+    stage.opens("one").close()
+    stage.ends("done", "Yes, sir.")
+    with stage.page.context.expect_page():
+        stage.page.locator("#sideBtn").click()
+    stage.page.reload()
+    stage.page.locator("#text").fill("two")
+    with stage.page.context.expect_page():
+        stage.page.locator("#text").press("Enter")
+
+
+@pytest.mark.parametrize("first", ["the Orb", "the panel"])
+def test_closing_the_orb_is_not_a_no_to_the_panel(stage, first):
+    """The browser closes both, in either order."""
+    side = stage.opens("one")
+    leave = "() => { window.dispatchEvent(new Event('pagehide')); }"
+    if first == "the Orb":
+        stage.page.evaluate(leave)
+        side.close()
+    else:
+        side.close()
+        stage.page.evaluate(leave)
+    stage.page.wait_for_timeout(1100)  # later than "at the same time"
+    stage.ends("done", "Yes, sir.")
+    stage.page.reload()
+    stage.page.locator("#text").fill("two")
+    with stage.page.context.expect_page():
+        stage.page.locator("#text").press("Enter")
+
+
+def test_it_comes_back_as_big_as_he_made_it(page, stage):
+    page.add_init_script(
+        """const open = documentPictureInPicture.requestWindow.bind(documentPictureInPicture);
+        documentPictureInPicture.requestWindow = (size) => { window.asked = size; return open(size); };"""
+    )
+    side = stage.opens()
+    stage.ends("done", "Yes, sir.")
+    side.set_viewport_size({"width": 410, "height": 555})
+    side.wait_for_timeout(200)
+    side.close()
+    page.reload()
+    with page.context.expect_page():
+        page.locator("#sideBtn").click()
+    asked = page.evaluate("() => window.asked")
+    assert (asked["width"], asked["height"]) == (410, 555)
+
+
+def test_it_goes_on_while_the_orb_itself_stands_still(page, stage):
+    """Minimised or covered, the Orb's own clock hardly runs."""
+    page.add_init_script("window.setInterval = () => 0")
+    side = stage.opens()
+    work = side.locator("#sideLog > .work")
+    for thought in ("One thing", "And another"):
+        side.wait_for_timeout(1100)
+        stage.works(step(thought))
+        expect(work).to_contain_text(thought)
+
+
 def test_a_browser_that_cannot_do_it_has_no_button(page, stage):
     page.add_init_script("delete window.documentPictureInPicture")
     page.goto(f"{stage.base}/orb")
@@ -235,6 +325,108 @@ def test_running_jobs_and_what_jarvis_wants_to_use(stage):
     side.get_by_role("button", name="Allow once").click()
     expect(jobs).not_to_contain_text("Weather")
     assert stage.decided == [{"id": "p1", "decision": "once"}]
+
+
+RESEARCH = {"id": "r", "title": "Research", "started": 150, "updated": 300}
+EARLIER = {"id": "s", "title": "Study", "started": 20, "updated": 300}
+
+
+@pytest.mark.parametrize(
+    ("live", "tasks", "pending", "now", "word", "small", "ask"),
+    [
+        # his answer came after 100 seconds, and the job he began with it ran on until 300
+        ({}, [{**RESEARCH, "status": "done"}], [], 310, "Done", "took 3:20 · at", ""),
+        (
+            {},
+            [{**RESEARCH, "status": "running", "overall": 25.4}],
+            [],
+            310,
+            "Still working",
+            "3:30",
+            "Research · 25%",
+        ),
+        (
+            {},
+            [
+                {**RESEARCH, "id": "a", "status": "running"},
+                {**RESEARCH, "status": "waiting", "detail": "Sign in"},
+            ],
+            [],
+            310,
+            "He needs you",
+            "took",
+            "Research: Sign in",
+        ),
+        # what he studies on his own, or began for an earlier message
+        ({}, [{**EARLIER, "status": "running"}], [], 310, "Done", "took 1:40", ""),
+        ({}, [{**EARLIER, "status": "failed"}], [], 310, "Done", "took 1:40", ""),
+        # reported a moment after his answer, and much later
+        (
+            {},
+            [{**RESEARCH, "started": 204, "status": "running"}],
+            [],
+            310,
+            "Still working",
+            "3:30",
+            "Research",
+        ),
+        (
+            {},
+            [{**RESEARCH, "started": 260, "status": "running"}],
+            [],
+            310,
+            "Done",
+            "took",
+            "",
+        ),
+        # no news for half an hour: its program is gone
+        ({}, [{**RESEARCH, "status": "running"}], [], 2200, "Done", "took", ""),
+        # what failed stays failed
+        (
+            {},
+            [{**RESEARCH, "status": "failed", "detail": "No internet"}],
+            [],
+            2200,
+            "Something went wrong",
+            "took 3:20",
+            "Research: No internet",
+        ),
+        # he wants to use an API, whatever else he does
+        (
+            {"state": "working", "ended": None, "count": 3, "now": "Thinking"},
+            [],
+            [{"id": 1}],
+            150,
+            "He needs you",
+            "0:50 · step 3 · Thinking",
+            "",
+        ),
+    ],
+)
+def test_what_the_top_line_says(
+    stage, live, tasks, pending, now, word, small, ask
+) -> None:
+    stage.page.goto(f"{stage.base}/orb")
+    done = {"state": "done", "started": 100, "ended": 200, "asks": "", "count": 0}
+    line = stage.page.evaluate(
+        "([live, tasks, pending, now]) => FCCSidePanel.headline(live, tasks, pending, now)",
+        [{**done, "now": "", **live}, tasks, pending, now],
+    )
+    assert (line["word"], line["ask"]) == (word, ask)
+    assert line["small"].startswith(small)
+
+
+def test_buttons_stay_under_his_mouse_while_nothing_changed(stage):
+    side = stage.opens("ask gemini")
+    stage.works(step("Hm"))
+    stage.pending = [{"id": "p1", "api": "Gemini", "sends": "a question"}]
+    button = side.get_by_role("button", name="Allow once")
+    expect(button).to_be_visible(timeout=9000)
+    button.evaluate("(b) => { b.ownerDocument.defaultView.first = b; }")
+    side.wait_for_timeout(5500)  # it is asked every few seconds
+    assert side.evaluate("() => window.first.isConnected")
+    stage.pending = []
+    expect(button).to_have_count(0, timeout=9000)
 
 
 def test_a_job_of_this_message_that_failed_is_not_done(stage):
@@ -386,6 +578,43 @@ def test_an_answer_he_reads_is_one_he_can_answer_at_once(stage):
     side.locator("#sideText").press("Enter")
     side.wait_for_timeout(200)
     assert stage.sent == ["one", "the red one"]
+
+
+def test_a_new_message_never_looks_done_before_it_began(stage):
+    side = stage.opens("one")
+    stage.ends("done", "Yes, sir.")
+    expect(side.locator("#sideWord")).to_have_text("Done")
+    side.evaluate(
+        """() => {
+            window.seen = [];
+            new MutationObserver(() => window.seen.push(document.body.dataset.state))
+                .observe(document.body, { attributeFilter: ["data-state"] });
+        }"""
+    )
+    side.locator("#sideText").fill("two")
+    side.locator("#sideText").press("Enter")
+    side.wait_for_timeout(2300)  # the server has not begun with it yet
+    assert side.evaluate("() => window.seen") == ["working"]
+
+
+def test_late_news_of_the_last_message_is_not_shown(stage):
+    side = stage.opens("one")
+    stage.works(step("My first thought"))
+    work = side.locator("#sideLog > .work")
+    expect(work).to_contain_text("My first thought")
+    stage.late = []
+    side.wait_for_timeout(1200)
+    assert stage.late
+    stage.ends("done", "Yes, sir.")
+    expect(stage.page.locator("#caption")).to_have_text("Yes, sir.")
+    stage.page.locator("#text").fill("two")
+    stage.page.locator("#text").press("Enter")
+    expect(work).not_to_contain_text("My first thought")
+    assert stage.sent == ["one", "two"]
+    stage.let_go()
+    side.wait_for_timeout(300)
+    expect(work).to_contain_text("Sending your message")
+    expect(work).not_to_contain_text("My first thought")
 
 
 def test_the_orb_shows_his_thoughts_too(stage):

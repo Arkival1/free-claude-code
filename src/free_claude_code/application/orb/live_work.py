@@ -369,12 +369,12 @@ class LiveWork:
                     {"what": self._now, "ok": None, "why": ""}
                 )
 
-    def did(self, why: str, *, ok: bool) -> None:
-        """The tool is ready. why: what it said when it did not work."""
+    def did(self, wrong: str) -> None:
+        """The tool is ready. wrong: why it did not work, "" when it did."""
         with self._lock:
             if self._steps and self._steps[-1]["did"]:
-                why = "" if ok else _cut(_one_line(why), WHY)
-                self._steps[-1]["did"][-1].update(ok=ok, why=why)
+                why = _cut(_one_line(wrong), WHY)
+                self._steps[-1]["did"][-1].update(ok=not wrong, why=why)
 
     def ends(self, state: str, asks: str = "") -> None:
         """state: done, asks, needs, unfinished, stopped or problem. asks: what he needs from the owner."""

@@ -2096,8 +2096,7 @@ class OrbBrain:
                 result = self._circles.answer(name, arguments, result)
         except (ValueError, TypeError) as exc:
             result = f"ERROR: the arguments for {name} were not valid JSON ({exc})."
-        wrong = what_went_wrong(result)
-        self.work.did(wrong, ok=not wrong)
+        self.work.did(what_went_wrong(result))
         reply.tools_used.append(name)
         if self.on_tool is not None:
             self.on_tool(name)

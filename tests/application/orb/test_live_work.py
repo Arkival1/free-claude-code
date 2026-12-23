@@ -35,6 +35,10 @@ from free_claude_code.application.orb.live_work import (
         ('"May I use ikea.com?"', None),
         ("Red or blue?", None),
         ("Do you mean the game, or the band?\nI know both.", None),
+        (
+            "I have two questions:\n- Which colour do you want?\n- How big should yours be?",
+            "Which colour do you want? How big should yours be?",
+        ),
     ],
 )
 def test_he_asks_the_owner_something(reply, said):
@@ -77,6 +81,13 @@ def test_he_needs_the_owner_to_do_or_say_something(reply):
     assert state == "needs" and sentence and sentence in reply
 
 
+def test_the_first_thing_he_needs_is_shown():
+    assert needs_owner("Sign in there yourself, sir. Tell me when you are done.") == (
+        "needs",
+        "Sign in there yourself, sir.",
+    )
+
+
 @pytest.mark.parametrize(
     "reply",
     [
@@ -92,12 +103,15 @@ def test_he_needs_the_owner_to_do_or_say_something(reply):
         "Saved. If you want to change it, just let me know.",
         "Feel free to ask me anything.",
         "Tell me if you want more.",
+        "The page is open. Tell me when you need more help.",
         # A question he only read or talks about:
         "What is a black hole? It is a place in space where nothing gets out.",
         'The page now shows a link to "How do I make a tilemap?".',
         'The first post is called "How do I make a tilemap?"',
         "The newest posts:\n- What is the best lamp?\n- Is Godot good for 3D?\nThe first one has 200 comments.",
         "The page asks visitors: “Are you 18?” I went back, sir.",
+        "This is what people ask most:\n- How do you bake bread?\n- Why do you need yeast?",
+        "Two answers to your questions:\n- Do you need a permit?\n- Yes, above two metres.",
         "> Which lamp do you want?\nThat is what the shop says.",
         # Only how something is done:
         "To bake it, you need to add two eggs and stir.",
@@ -131,6 +145,8 @@ def test_a_very_long_question_is_cut():
             "Opening reddit.com/r/godot in your browser",
         ),
         ("browser_open_yours", {}, "Opening your browser"),
+        ("browser_open", {"address_or_search": "red lamp"}, "Opening “red lamp”"),
+        ("browser_open", {"address_or_search": "Mr. Bean"}, "Opening “Mr. Bean”"),
         ("desktop_screenshot", {}, "Looking at your screen"),
         ("desktop_click_named", {"name": "Join"}, "Clicking “Join”"),
         (
@@ -202,7 +218,7 @@ def test_his_steps_with_the_thought_before_each():
     work.does("browser_open_yours", {"address": "reddit.com"})
     snap = work.snapshot()
     assert snap["now"] == "Opening reddit.com in your browser"
-    work.did("", ok=True)
+    work.did("")
     work.step()
     assert work.snapshot()["now"] == "Reading what came of it"
     work.hears("", "Reddit is")
@@ -223,7 +239,7 @@ def test_something_that_did_not_work_says_why():
     work.begins("click join")
     work.step()
     work.does("desktop_click_named", {"name": "Join"})
-    work.did("The JARVIS Orb is in front.  " + "x" * 900, ok=False)
+    work.did("The JARVIS Orb is in front.  " + "x" * 900)
     did = work.snapshot()["steps"][0]["did"][0]
     assert did["ok"] is False and did["why"].startswith("The JARVIS Orb is in front. x")
     assert len(did["why"]) <= 240
@@ -234,7 +250,28 @@ def test_while_a_tool_runs_it_is_not_yet_good_or_bad():
     work.begins("look")
     work.step()
     work.does("desktop_screenshot", {})
-    assert work.snapshot()["steps"][0]["did"][0]["ok"] is None
+    before = work.snapshot()
+    work.did("")
+    assert (
+        before["steps"][0]["did"][0]["ok"] is None
+    )  # what the page got stays as it was
+    assert work.snapshot()["steps"][0]["did"][0]["ok"] is True
+
+
+def test_nothing_breaks_before_his_first_step():
+    work = LiveWork(Clock())
+    work.hears("a thought", "")
+    work.does("web_search", {})
+    work.did("no internet")
+    assert work.snapshot()["steps"] == []
+
+
+def test_an_empty_piece_is_no_thought_yet():
+    work = LiveWork(Clock())
+    work.begins("x")
+    work.step()
+    work.hears("", "")
+    assert work.snapshot()["now"] == "Reading your message"
 
 
 def test_the_next_message_starts_afresh():
@@ -260,6 +297,9 @@ def test_a_long_thought_shows_its_end_while_he_has_it_and_stays_small_after():
     work.step()
     old = work.snapshot()["steps"][0]["thought"]
     assert old.startswith("start x") and old.endswith("…") and len(old) <= 1201
+    work.hears("start " + "x " * 9000 + "end", "")
+    work.ends("done")
+    assert work.snapshot()["steps"][1]["thought"] == old
 
 
 def test_a_long_answer_goes_on_growing_while_he_writes_it():
@@ -278,11 +318,13 @@ def test_very_many_steps_stay_small():
         work.step()
         work.hears("thought " * 400, "")
         work.does("web_search", {"query": f"{n}"})
-        work.did("", ok=True)
+        work.did("")
     snap = work.snapshot()
     assert len(snap["steps"]) == 40 and snap["count"] == 300
     assert snap["steps"][-1]["did"][0]["what"] == "Searching the web for “299”"
     assert len(json.dumps(snap)) < 80_000
+    kept = work.kept()  # the newest 20
+    assert len(kept) == 20 and kept[-1]["did"] == snap["steps"][-1]["did"]
 
 
 def test_what_the_chat_keeps_of_it():
@@ -292,7 +334,7 @@ def test_what_the_chat_keeps_of_it():
     work.step()
     work.hears("Look first.", "")
     work.does("desktop_screenshot", {})
-    work.did("", ok=True)
+    work.did("")
     work.step()
     work.step()
     work.hears("I see it.", "Your screen shows Godot, sir.")
@@ -332,7 +374,7 @@ def test_reading_it_while_he_works_never_breaks():
         work.step()
         work.hears(f"thought {n}", f"word {n}")
         work.does("web_search", {"query": str(n)})
-        work.did("", ok=n % 2 == 0)
+        work.did("no" * (n % 2))
     stop.set()
     for reader in readers:
         reader.join()

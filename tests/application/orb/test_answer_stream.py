@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from free_claude_code.application.orb.answer_stream import AnswerStream
+from free_claude_code.application.orb.answer_stream import (
+    AnswerStream,
+    stream_lines,
+)
 
 STREAMS = Path(__file__).with_name("streams")
 
@@ -69,6 +72,14 @@ def test_the_answer_and_the_thought_grow_word_by_word():
     ]
     assert stream.finish == "stop" and stream.done
     assert "tool_calls" not in stream.message
+
+
+def test_the_last_line_counts_also_without_an_end():
+    assert list(stream_lines([b"data: a\r\nda", b"ta: b"])) == ["data: a\r", "data: b"]
+
+
+def test_why_it_ended_is_not_forgotten_when_more_pieces_come():
+    assert heard(piece(finish="length"), piece(content="")).finish == "length"
 
 
 def test_a_thought_called_reasoning_counts_too():
@@ -172,6 +183,7 @@ def test_an_error_inside_the_stream_is_heard(lines):
         'data: {"choices":[null]}',
         'data: {"choices":[{"delta":null}]}',
         'data: {"choices":[{"delta":{"content":7,"tool_calls":"x"}}]}',
+        'data: {"choices":[{"delta":{"tool_calls":7}}]}',
         'data: {"choices":[{"delta":{"tool_calls":[null,{"index":0}]}}]}',
         'data: {"choices":[],"usage":{"total_tokens":9}}',
         "nonsense",

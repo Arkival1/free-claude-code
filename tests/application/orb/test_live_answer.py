@@ -13,6 +13,7 @@ from free_claude_code.application.orb import OrbStudio
 from free_claude_code.application.orb.brain import (
     EFFORT,
     OUT_OF_STEPS,
+    STOP_LOOPING,
     TIME_UP,
     what_went_wrong,
 )
@@ -96,6 +97,7 @@ def every_piece_is_shown(monkeypatch):
 
 def test_the_owner_reads_the_thought_and_the_answer_while_they_come(toolbox):
     seen: list[tuple[str, str, str]] = []
+    states = set()
 
     def pieces():
         for bit in answer("It is red, sir.", "The lamp is red"):
@@ -103,6 +105,7 @@ def test_the_owner_reads_the_thought_and_the_answer_while_they_come(toolbox):
             snap = brain.work.snapshot()
             step = snap["steps"][-1]
             seen.append((snap["now"], step["thought"], step["said"]))
+            states.add((snap["state"], snap["text"], snap["ended"]))
 
     lm = StreamingLm([pieces()])
     brain = make_brain(lm, toolbox)
@@ -110,9 +113,84 @@ def test_the_owner_reads_the_thought_and_the_answer_while_they_come(toolbox):
     assert reply.text == "It is red, sir." and reply.thinking == "Thelampisred"
     assert ("Thinking", "Thelamp", "") in seen
     assert ("Writing his answer", "Thelampisred", "It is red,") in seen
+    assert states == {("working", "What colour is the lamp?", None)}
     snap = brain.work.snapshot()
     assert snap["state"] == "done" and snap["now"] == "" and snap["asks"] == ""
     assert lm.streams[0].closed
+
+
+def test_a_thought_is_shown_a_few_times_a_second_not_with_every_letter(
+    toolbox, monkeypatch
+):
+    monkeypatch.setattr("free_claude_code.application.orb.brain.LIVE_EVERY", 1000)
+    seen = set()
+
+    def pieces():
+        for bit in answer("It is red, sir.", "The lamp is red"):
+            yield bit
+            seen.add(brain.work.snapshot()["steps"][-1]["thought"])
+
+    brain = make_brain(StreamingLm([pieces()]), toolbox)
+    brain.ask("What colour is the lamp?")
+    assert seen == {"The"}
+    assert brain.work.snapshot()["steps"][-1]["thought"] == "Thelampisred"
+
+
+def test_what_he_does_beside_his_steps_is_told_too(toolbox):
+    """Before the first step, and when the talk gets long, a small PC is busy for a while."""
+    brain = make_brain(StreamingLm([answer("Yes, sir.")]), toolbox)
+    seen = []
+
+    def told(name, answers=None):
+        real = getattr(brain, name)
+
+        def part(*args):
+            seen.append(brain.work.snapshot()["now"])
+            return real(*args) if answers is None else answers
+
+        setattr(brain, name, part)
+
+    for name in ("_resume", "_recall"):
+        told(name)
+    brain.ask("do you remember the lamp")
+    told("_summarise_text", "A summary.")
+    brain._summarise([{"role": "user", "content": "the lamp is red"}])
+    assert seen == [
+        "Remembering your last talks",
+        "Looking in your notes",
+        "Saving older talk in your notes",
+    ]
+
+
+def test_starting_the_model_server_is_told(toolbox):
+    lm = StreamingLm([answer("Yes, sir.")])
+    brain = make_brain(lm, toolbox)
+    seen, running = [], []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        if not running:
+            raise httpx.ConnectError("not running")
+        return lm.handler(request)
+
+    def start() -> bool:
+        seen.append(brain.work.snapshot()["now"])
+        running.append(True)
+        return True
+
+    brain._http = httpx.Client(transport=httpx.MockTransport(server))
+    brain._start_server = start
+    assert brain.ask("are you there").text == "Yes, sir."
+    assert seen == ["Starting LM Studio"]
+
+
+def test_the_next_message_has_its_own_steps_and_its_own_clock(toolbox):
+    brain = make_brain(StreamingLm([answer("One."), answer("Two.")]), toolbox)
+    brain.ask("the first message of the day")
+    one = brain.work.snapshot()
+    brain.ask("the second message of the day")
+    two = brain.work.snapshot()
+    assert one["started"] <= one["ended"] <= two["started"] <= two["ended"]
+    assert [s["said"] for s in two["steps"]] == ["Two."] and two["count"] == 1
 
 
 def test_a_tool_call_in_pieces_is_run_and_shown_as_a_step(toolbox):
@@ -236,25 +314,50 @@ def test_stop_keeps_what_he_had_already_written(toolbox):
     assert reply.text.endswith("Stopped, sir.")
 
 
+def test_stop_while_he_calls_a_tool_leaves_no_half_a_plan(toolbox):
+    def call(arguments: str) -> bytes:
+        function = {"name": "weather_lookup", "arguments": arguments}
+        return piece(tool_calls=[{"index": 0, "id": "a", "function": function}])
+
+    def pieces():
+        yield piece(content="I will look it up.")
+        yield call('{"ci')
+        brain.stop()
+        yield call('ty": "York"}')
+
+    brain = make_brain(StreamingLm([pieces()]), toolbox)
+    reply = brain.ask("What's the weather forecast in York?")
+    assert reply.text == "Stopped, sir." and reply.used == []
+
+
 def test_stop_while_he_writes_his_last_report(toolbox, monkeypatch):
     def report():
+        yield piece(content="I looked at York.")
         brain.stop()
-        yield piece(content="I looked at")
-        yield piece(content=" everything")
+        yield piece(content=" And at")
 
-    monkeypatch.setitem(
-        EFFORT,
-        "normal",
-        {"rounds": 1, "searches": 3, "step": 900, "final": 900, "seconds": 60},
-    )
+    for effort in EFFORT.values():
+        monkeypatch.setitem(effort, "rounds", 1)
     lm = StreamingLm([calling("weather_lookup", {"city": "York"}), report()])
     brain = make_brain(lm, toolbox)
     reply = brain.ask("What's the weather forecast in York?")
-    assert "Stopped, sir." in reply.text and len(lm.requests) == 2
+    assert lm.requests[1]["messages"][-1]["content"] == OUT_OF_STEPS
+    assert reply.text == "I looked at York.\n\nStopped, sir."
     assert brain.work.snapshot()["state"] == "stopped"
 
 
 # ---------- when the server can't, or something breaks ----------
+def test_after_the_end_he_waits_for_nothing_more(toolbox):
+    """Some servers keep the line open after "[DONE]"."""
+
+    def pieces():
+        yield from answer("Yes, sir.")
+        raise httpx.ReadError("nobody listens any more")
+
+    brain = make_brain(StreamingLm([pieces()]), toolbox)
+    assert brain.ask("are you there").text == "Yes, sir."
+
+
 @pytest.mark.parametrize("status", [400, 422, 500, 501])
 def test_a_server_that_cannot_stream_is_asked_the_old_way(toolbox, status):
     lm = StreamingLm(
@@ -358,22 +461,50 @@ def test_done_or_does_he_need_the_owner(toolbox, said, state, asks):
     assert (snap["state"], snap["asks"]) == (state, asks)
 
 
-def test_out_of_steps_is_not_done(toolbox):
-    lm = StreamingLm(
-        [
-            *(calling("weather_lookup", {"city": f"Town {n}"}) for n in range(40)),
-        ]
-    )
+@pytest.mark.parametrize(
+    ("why", "seconds", "towns"),
+    [
+        pytest.param(OUT_OF_STEPS, 60, range(40), id="steps"),
+        pytest.param(TIME_UP, -1, range(40), id="time"),
+        pytest.param(STOP_LOOPING, 60, [1] * 40, id="the same again and again"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("report", "state"),
+    [
+        ("I looked at some towns, sir.", "unfinished"),
+        ("I looked at some. Which one do you want?", "asks"),
+    ],
+)
+def test_cut_short_is_not_done(
+    toolbox, monkeypatch, why, seconds, towns, report, state
+):
+    for effort in EFFORT.values():
+        monkeypatch.setitem(effort, "seconds", seconds)
+    lm = StreamingLm([calling("weather_lookup", {"city": f"Town {n}"}) for n in towns])
     brain = make_brain(lm, toolbox)
-    real = brain._post
+    real, asked = brain._post, []
 
     def post(body, **kw):
-        if body["messages"][-1].get("content") in (OUT_OF_STEPS, TIME_UP):
-            return {"content": "I looked at some towns, sir."}, "stop"
+        last = body["messages"][-1].get("content")
+        if last in (OUT_OF_STEPS, TIME_UP, STOP_LOOPING):
+            asked.append(last)
+            return {"content": report}, "stop"
         return real(body, **kw)
 
     brain._post = post
     brain.ask("What's the weather forecast in every town?")
+    assert asked == [why]
+    assert brain.work.snapshot()["state"] == state
+
+
+def test_a_last_answer_that_is_one_more_tool_call_is_not_done(toolbox):
+    lm = StreamingLm(
+        [answer("", "Look it up"), calling("weather_lookup", {"city": "York"})]
+    )
+    brain = make_brain(lm, toolbox)
+    reply = brain.ask("What's the weather forecast in York?")
+    assert reply.text.startswith("I could not finish that, sir.")
     assert brain.work.snapshot()["state"] == "unfinished"
 
 

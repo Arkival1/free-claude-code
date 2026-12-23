@@ -69,6 +69,17 @@ def test_a_new_message_goes_while_he_still_talks(speaking):
     expect(speaking.page.locator("#caption")).to_have_text("")
 
 
+def test_a_new_message_goes_while_his_answer_is_still_typed_out(stage):
+    stage.opens("one")
+    caption = stage.page.locator("#caption")
+    stage.ends("done", "It is a long story, sir. " * 200)
+    expect(caption).to_contain_text("It is a long story")
+    types(stage, "two")
+    stage.page.wait_for_timeout(300)
+    assert stage.sent == ["one", "two"]
+    expect(caption).to_have_text("")
+
+
 def test_a_click_on_the_orb_ends_his_talk_and_nothing_stays_stuck(speaking):
     """The words he was saying were waited for without end: every later message was kept back."""
     said = [{"id": 1, "text": "First of all, sir."}]
@@ -141,7 +152,14 @@ def test_the_chat_shows_its_end_when_it_is_opened_again(stage):
     for n in range(30):
         stage.says(who="jarvis", text=f"Answer number {n}.\nWith two lines.")
     expect(stage.page.locator("#log")).to_contain_text("Answer number 29.")
-    stage.page.locator("#chatBtn").click()
+    left = stage.page.evaluate(
+        """() => {
+            document.querySelector("#chatBtn").click();
+            const box = document.querySelector("#log");
+            return box.scrollHeight - box.scrollTop - box.clientHeight;
+        }"""
+    )
+    assert left < 2
     expect(stage.page.get_by_text("Answer number 29.")).to_be_in_viewport()
 
 

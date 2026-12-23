@@ -13,6 +13,31 @@ voice (Kokoro) and ears (Whisper), YouTube audio download for JARVIS's
 video notes, and the speaker model that tells people apart in transcripts.
 After the first run everything works on this PC.
 
+New in 6.18: the side panel. See what JARVIS does while you do something else.
+- Send JARVIS a message and a narrow window comes up at the side of your screen.
+  It stays on top when you click another window.
+- The top line says in one word and a colour how it stands: Working (gold),
+  Done (green), He needs you or He asks you something (orange), Not finished
+  (orange), Stopped (grey), Something went wrong (red). With the time and the
+  step he is at.
+- Below it: the chat, what he does step by step, and what he thinks, word by
+  word while he thinks it. Longer jobs (research, downloads) show their bar.
+- Tell him what to do next in the box at the bottom. Stop ends what he is doing
+  at once, also in the middle of a thought.
+- Minimise the Orb, don't close it: the panel belongs to it. "Open the Orb" in
+  the panel brings it back.
+- Drag it where you want it and make it as big as you like: it comes back that
+  way. Don't want it? Close it with its X and it stays away. The "Side panel"
+  button at the top of the Orb brings it back.
+- In the Orb too: his thoughts and steps show in the chat while he works, and
+  under each answer you can open "What he did and thought".
+- You can send the next message as soon as his answer is there: he stops
+  talking and starts on it.
+- A message that went wrong stays in the chat with the reason.
+Best with JARVIS 3.15 (its own download): he looks through the panel, and it
+steps aside when he has to click under it. The panel needs Edge or Chrome 116
+or newer (Windows 11 has it).
+
 New in 6.17: on websites JARVIS only reads, unless you tell him he can use one.
 - Any website: he opens it, scrolls, reads and follows links. He presses no
   other buttons and types nothing there.

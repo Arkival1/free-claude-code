@@ -41,6 +41,8 @@ class Stage:
         self.decided: list[dict] = []
         self.down = False
         self.waiting: Route | None = None
+        # A list: what the server says about his work is on its way until let_go().
+        self.late: list[tuple[Route, dict]] | None = None
         context = page.context
         context.route("**/orb/api/activity", self._activity)
         context.route("**/orb/api/history", self._history)
@@ -53,14 +55,16 @@ class Stage:
         if self.down:
             route.abort()
             return
-        route.fulfill(
-            json={
-                "now": time.time(),
-                "tasks": self.tasks,
-                "feed": [],
-                "live": self.live,
-            }
-        )
+        answer = {
+            "now": time.time(),
+            "tasks": self.tasks,
+            "feed": [],
+            "live": self.live,
+        }
+        if self.late is None:
+            route.fulfill(json=answer)
+        else:
+            self.late.append((route, answer))
 
     def _history(self, route: Route) -> None:
         route.fulfill(json={"log": self.log, "model": "test-model"})
@@ -80,6 +84,11 @@ class Stage:
         self.decided.append(route.request.post_data_json)
         self.pending = []
         route.fulfill(json={"ok": True})
+
+    def let_go(self) -> None:
+        late, self.late = self.late or [], None
+        for route, answer in late:
+            route.fulfill(json=answer)
 
     # ---------- what the owner and JARVIS do ----------
     def opens(self, message: str = "open reddit") -> Page:
